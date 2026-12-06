@@ -62,11 +62,14 @@ ENGINE_INSTALL = """
 # The backend this package pins, so setup builds the engine stratamoe will drive.
 backend=$(grep '"backend"' "$here/@BACKEND_JSON@" | head -n 1 | cut -d'"' -f4)
 
-# An engine a start can use: the server stratamoe runs, and the private env the
-# engine's setup made for it. A checkout without the env is a build that never
-# finished, and setup is what finishes it.
+# A finished install: the server stratamoe runs, the env the engine's setup
+# made for it, and the run config that setup writes once the engine is built and
+# a model is prepared. Its setup makes .venv first and compiles later, so a
+# checkout that stopped half-way has the first two and none of the configs; that
+# one is finished by running setup again, not skipped.
 engine_ready() {
-	[ -f "$1/terminal/serve/server.py" ] && [ -x "$1/terminal/.venv/bin/python" ]
+	[ -f "$1/terminal/serve/server.py" ] && [ -x "$1/terminal/.venv/bin/python" ] &&
+		ls "$1"/terminal/strata-*.json >/dev/null 2>&1
 }
 
 # Where stratamoe looks, in its order: $STRATA_HOME (or the older
