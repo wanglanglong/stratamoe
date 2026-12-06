@@ -1,6 +1,6 @@
 # stratamoe
 
-A menu in front of [PolyStrata](https://github.com/simplexai-labs/PolyStrata)'s
+A menu in front of the
 engine: every installed mixture-of-experts model on one screen, its settings a
 key away, and a reply ceiling that is not pi's 16k default.
 
@@ -8,7 +8,7 @@ key away, and a reply ceiling that is not pi's 16k default.
   █▀▀▀ █▀▀▀█ █▀▀█  █▀▀█ █▀▀▀█ █▀▀█     █▀▄▀█ █▀▀█ █▀▀▀
   ▀▀▀█   █   █▄▄▀  █▄▄█   █   █▄▄█     █ ▀ █ █  █ █▀▀▀
   ▀▀▀▀   ▀   ▀  ▀  ▀  ▀   ▀   ▀  ▀     ▀   ▀ ▀▀▀▀ ▀▀▀▀
-  big MoE on PolyStrata's engine · pick a model, set the ceiling
+  big MoE on the strata engine · pick a model, set the ceiling
 
   models   4 installed   ↑↓ ⏎   d doctor   q
     Qwen4-35B-A3B-UD-Q4_K_M                        32.8 GB  qwen4exp
@@ -22,7 +22,7 @@ key away, and a reply ceiling that is not pi's 16k default.
 an entry without one gets 16384 (`provider-composer.js`). That is the 16k a
 large `write` tool call runs into: the reply is cut off half-way and the tool
 arguments arrive truncated. There is no switch for it in the agent, so this menu
-owns the number instead -- it writes the ceiling you pick into the `polystrata`
+owns the number instead -- it writes the ceiling you pick into the `strata`
 entry of `~/.pi/agent/models.json` before pi starts, and hands it to the chat as
 `--max`.
 
@@ -33,12 +33,12 @@ backend is the engine:
 
 | package | card | engine |
 |---|---|---|
-| `stratamoe-amd-rocm` | AMD | PolyStrata `strata-poly`, ROCm/HIP |
+| `stratamoe-amd-rocm` | AMD | `strata-poly`, ROCm/HIP |
 | `stratamoe-amd-vulkan` | AMD | llama.cpp, Vulkan |
 | `stratamoe-intel-vulkan` | Intel | llama.cpp, Vulkan |
-| `stratamoe-intel-sycl` | Intel | PolyStrata `strata-poly`, Level Zero |
+| `stratamoe-intel-sycl` | Intel | `strata-poly`, Level Zero |
 | `stratamoe-nvidia-vulkan` | NVIDIA | llama.cpp, Vulkan |
-| `stratamoe-nvidia-cuda` | NVIDIA | PolyStrata `strata-poly`, CUDA |
+| `stratamoe-nvidia-cuda` | NVIDIA | `strata-poly`, CUDA |
 
 ```sh
 python3 packaging/build.py                 # dist/: .deb + .tar.gz per Linux variant,
@@ -53,7 +53,7 @@ On Windows each variant is a `.zip`: unzip it and run `stratamoe.cmd`, or
 The same six names exist there, and each one really is that backend: the zips
 pin the **llama.cpp** build for it — `win-cuda`, `win-rocm` (`win-hip-radeon` on
 older releases), `win-sycl`, `win-vulkan` — so a native `llama-server.exe`
-starts. PolyStrata's own engine cannot come along: `strata-poly` is built for a
+starts. The engine cannot come along: `strata-poly` is built for a
 POSIX install (`venv/bin/python`, `env-amd.sh`, the `render` group for
 `/dev/kfd`), so the zips drive llama.cpp instead of half-starting an engine that
 would not run. Windows has no `termios` either, so there is no raw-mode menu —
@@ -81,7 +81,7 @@ From a checkout, without packaging:
 
 Either way it needs `python3` (3.9 or newer) and nothing else: the launcher, the
 menu and the chat are three files, standard library only. The engine is
-separate -- a PolyStrata install (`$POLYSTRATA_HOME`, default `~/polystrata`)
+separate -- an engine install (`$STRATA_HOME`, default `~/strata`)
 for the `rocm`/`cuda`/`sycl` backends, a Vulkan `llama-server` on `PATH` for
 the `vulkan` ones.
 
@@ -97,7 +97,7 @@ lines); `a` asks one question and quits; `esc` goes back.
 `files` sandbox (`work dir`, `max steps`, `approvals`), and the server's own
 switches (`idle unload`, `lazy load`, `api monitor`, `strict model`, `offline`).
 
-**Engine screen** (`x`) -- the knobs PolyStrata's tuning lives in: the KV
+**Engine screen** (`x`) -- the knobs the engine's tuning lives in: the KV
 format, whole-window KV, the speculative `window` and its `lookup`, `expert
 swaps`, the VRAM reserve, RAM for the experts outside VRAM, the prompt batch and
 the prompt cache. Every row is a real flag of `strata-poly` or of
@@ -129,7 +129,7 @@ the chat* only reserves what the conversation has reached.
 
 ## Where the models come from
 
-Every `terminal/strata-*.json` PolyStrata's setup wrote, plus every GGUF under
+Every `terminal/strata-*.json` the engine's setup wrote, plus every GGUF under
 `~/models` (and `$STRATAMOE_MODELS`, `:`-separated), a split set counted once,
 biggest first.
 
@@ -146,9 +146,9 @@ file's own vocabulary and easymoe plans the placement.
 
 `--backend hip|cuda|sycl|vulkan|auto` (or `$STRATAMOE_BACKEND`) picks the engine;
 a package's `backend.json` supplies the default, and `auto` takes whatever the
-model's PolyStrata config was built for. The `hip`, `cuda` and `sycl` backends
-start `serve/server.py` with PolyStrata's environment (`env-amd.sh`, the
-`render` group for `/dev/kfd`, `POLYSTRATA_HOME`). The `vulkan` backend runs
+model's engine config was built for. The `hip`, `cuda` and `sycl` backends
+start `serve/server.py` with the engine's environment (`env-amd.sh`, the
+`render` group for `/dev/kfd`, `STRATA_HOME`). The `vulkan` backend runs
 `easymoe serve` on the same port instead, which plans `-ngl`, the experts left
 in RAM and DirectIO, and keeps llama-server up: the sessions, `--attach` and the
 OpenAI endpoint are identical.
@@ -197,17 +197,17 @@ family, greedy, 96-128 token replies (the noise floor on this box is ±2 tok/s):
 
 | weights | engine | decode |
 |---|---|---|
-| UD-IQ2_XS, 22.8 GiB | PolyStrata (HIP) | **36.7 tok/s** |
+| UD-IQ2_XS, 22.8 GiB | strata engine (HIP) | **36.7 tok/s** |
 | UD-IQ2_XS, 22.8 GiB | llama.cpp, hot cache 800-2048 MiB | 3.2 - 3.8 tok/s |
 | UD-IQ1_S, 19.8 GiB | llama.cpp, hot cache 899 MiB, no DirectIO | 4.7 tok/s |
 
-That difference is the reason `stratamoe` exists: PolyStrata's engine streams
+That difference is the reason `stratamoe` exists: the strata engine streams
 the experts itself instead of leaving that to mmap, and the launcher keeps every
 one of its flags instead of re-planning them.
 
 ## What it will not do
 
-- Compile or install the engine. PolyStrata's own `setup.sh` does that, and the
+- Compile or install the engine. The engine's own `setup.sh` does that, and the
   package's backend has to match it.
 - Fit a window the card cannot hold. The KV size in the `context` note is an
   estimate from the header; `kv whole` off and a smaller KV format are the two

@@ -38,8 +38,8 @@ SHIM = """#!/bin/sh
 #
 # One Python file and the easymoe chat under it, standard library only. The
 # backend this copy starts is in share/stratamoe/backend.json beside it; the
-# engine itself comes from the PolyStrata install ($POLYSTRATA_HOME, default
-# ~/polystrata) unless the backend is Vulkan, which runs the bundled easymoe's
+# engine itself comes from the engine install ($STRATA_HOME, default ~/strata)
+# unless the backend is Vulkan, which runs the bundled easymoe's
 # llama.cpp. `stratamoe --backend NAME` overrides the package for one run.
 set -e
 self=$(readlink -f "$0")
@@ -51,7 +51,7 @@ exec python3 "$lib/stratamoe.py" "$@"
 
 INSTALL = """#!/bin/sh
 # Install stratamoe into a prefix. The engine it drives is separate: ROCm, CUDA
-# and Level Zero variants need a PolyStrata install of the same backend; the
+# and Level Zero variants need an engine install of the same backend; the
 # Vulkan ones need a llama-server built with Vulkan on PATH.
 #
 #     ./install.sh                 # /usr/local
@@ -133,11 +133,11 @@ def control(variant: dict, installed_kb: int) -> str:
         lines.append(f"Homepage: {TABLE['homepage']}")
     lines += [
         f"Description: stratamoe, a launcher for local MoE models ({variant['label']})",
-        " A menu in front of PolyStrata's engine: every installed model, its",
+        " A menu in front of the strata engine: every installed model, its",
         f" settings, and the reply ceiling pi caps at 16k. This package is the",
         f" {variant['backend']} build ({variant['engine']}).",
         " .",
-        " It needs a PolyStrata install for the engine, or a Vulkan llama-server",
+        " It needs an engine install, or a Vulkan llama-server",
         " for the Vulkan variants; `stratamoe doctor` says what is missing.",
     ]
     return "\n".join(lines) + "\n"
@@ -212,7 +212,8 @@ WIN_COMMON = (
     "`--session serve --model NAME`, `--set KEY=VALUE`.\n\n"
     "### The engine\n\n"
     "This zip pins `{backend}`, and it runs that backend through **llama.cpp**\n"
-    "rather than through PolyStrata. `strata-poly` is built for a POSIX install\n"
+    "rather than through the strata engine. `strata-poly` is built for a POSIX\n"
+    "install\n"
     "(`venv/bin/python`, `env-amd.sh`, the `render` group for `/dev/kfd`), so it\n"
     "does not start on native Windows. What starts here is `llama-server.exe`\n"
     "from llama.cpp's Windows build. That is {llama}. Put that folder on `PATH`\n"

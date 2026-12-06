@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""stratamoe -- a menu in front of PolyStrata's engine.
+"""stratamoe -- a menu in front of the strata engine.
 
 Type `stratamoe`, pick the installed model, poke the settings, press enter. The
-engine starts on the card PolyStrata's own setup configured -- same executable,
+engine starts on the card its own setup configured -- same executable,
 same expert profile -- with the context, the KV format, the speculation window
 and the thread count you see on the screen. Then the session you picked talks to
-it: `pi` (PolyStrata's model entry is rewritten with the reply ceiling you
+it: `pi` (the engine's model entry is rewritten with the reply ceiling you
 chose, so a tool call is no longer cut off at pi's 16k default), `chat` or
 `files` (easymoe's terminal chat and tools, pointed at the engine with
 `--url`), or `serve` (the OpenAI/Anthropic API left up).
 
-The models are the ones PolyStrata's setup installed -- every
+The models are the ones the engine's setup installed -- every
 `terminal/strata-*.json` beside its own configs -- plus every GGUF under
 `~/models` (and under `$STRATAMOE_MODELS`, a `:`-separated list), split sets
 counted once, biggest first. A GGUF in `~/models` has no config of its own, so
@@ -19,12 +19,12 @@ same tuned KV and speculation flags, plus the file itself. The expert profile is
 left out, because it is a measurement of the quant it was written for. A start
 writes a copy of the chosen model's config under
 `~/.local/share/stratamoe/configs` with your settings in its argv, so nothing
-PolyStrata wrote is edited and `./start-amd.sh` keeps working exactly as before.
+the engine wrote is edited and `./start-amd.sh` keeps working exactly as before.
 
 The `settings` screen is the launcher's own numbers -- context, reply ceiling,
 sampling, threads, port, the session and the sandbox for `files`, and the
 server's idle-unload, lazy load, API monitor, strict model and offline switches.
-`x` opens the engine screen: the knobs PolyStrata's tuning lives in (KV format,
+`x` opens the engine screen: the knobs the engine's tuning lives in (KV format,
 whole-window KV, the speculative window and its lookup, expert swaps, the VRAM
 reserve, RAM for the experts, the prompt batch and the prompt cache). Every row
 is a real flag of `strata-poly` or of `serve/server.py`; the flags a start would
@@ -67,7 +67,27 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import easymoe_core as me  # noqa: E402  colours, sizes, the stars, and the chat behind --url
 import easymoe as menu  # noqa: E402  the raw terminal reader the menu is built on
 
-ROOT = Path(os.environ.get("POLYSTRATA_HOME") or HOME / "polystrata").expanduser()
+# The engine's own install-root variable: the current spelling first, the
+# older one kept so an install that already exists still resolves.
+HOME_ENV = ("STRATA_HOME", "POLYSTRATA_HOME")
+
+
+def engine_root() -> Path:
+    """Where the engine lives: `$STRATA_HOME`, then its older spelling, then
+    whichever of `~/strata` and the directory that spelling names is installed."""
+    for candidate in (os.environ.get(HOME_ENV[0]), os.environ.get(HOME_ENV[1])):
+        if candidate:
+            return Path(candidate).expanduser()
+    # HOME_ENV[1] is `<NAME>_HOME`, and NAME is also the directory an install
+    # made before `$STRATA_HOME` existed put itself in
+    legacy_dir = HOME_ENV[1].removesuffix("_HOME").lower()
+    for name in ("strata", legacy_dir):
+        if (HOME / name).is_dir():
+            return HOME / name
+    return HOME / "strata"
+
+
+ROOT = engine_root()
 TERMINAL = ROOT / "terminal"
 SERVER = TERMINAL / "serve" / "server.py"
 ENV_SH = ROOT / "env-amd.sh"
@@ -78,7 +98,7 @@ PI_CONFIG = HOME / ".pi" / "agent" / "models.json"
 STATE = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local" / "share") / "stratamoe"
 CONFIG_PATH = STATE / "config.json"
 
-# Which engine a start runs on. PolyStrata compiles `strata-poly` for one GPU
+# Which engine a start runs on. The engine compiles `strata-poly` for one GPU
 # family at a time -- AMD's ROCm/HIP wheels, NVIDIA's CUDA, Intel's Level Zero
 # (SYCL) -- and a start drives whichever of those the install is. `vulkan` is
 # the portable one: strata-poly has no Vulkan build for text, so the same menu
@@ -86,7 +106,7 @@ CONFIG_PATH = STATE / "config.json"
 BACKENDS = {
     "auto": {"label": "", "engine": "strata-poly", "env": {}},
     "hip": {"label": "AMD ROCm (HIP)", "engine": "strata-poly",
-            # PolyStrata's setup asks for this opt-in on gfx101X; harmless elsewhere
+            # the engine's setup asks for this opt-in on gfx101X; harmless elsewhere
             "env": {"STRATA_EXPERIMENTAL_GFX1012": "1"}},
     "cuda": {"label": "NVIDIA CUDA", "engine": "strata-poly", "env": {}},
     "sycl": {"label": "Intel Arc (Level Zero)", "engine": "strata-poly", "env": {}},
@@ -214,11 +234,11 @@ def backend_engine(name: str | None = None) -> str:
     """Which engine a backend runs here: the package may pin a different one.
 
     On Linux the backend and the engine are the same choice -- `hip` means
-    PolyStrata's ROCm build. On Windows nothing of PolyStrata's starts natively,
+    the engine's ROCm build. On Windows nothing of it starts natively,
     so the `cuda`/`hip`/`sycl` zips run llama.cpp's `llama-server.exe` built for
     that backend instead. A package therefore carries both, and its `engine`
     applies only to the backend it pins: `--backend hip` on a CUDA zip still
-    means PolyStrata's HIP build.
+    means the engine's HIP build.
     """
     name = name or backend_name()
     pin = package_pin()
@@ -249,20 +269,20 @@ def backend_short() -> str:
     """A few words for the banner line, where the label above is too long."""
     name = backend_name()
     if name == "auto":
-        return "PolyStrata's engine"
+        return "the strata engine"
     if backend_engine(name) == "llama.cpp":
         return BACKENDS[name]["label"] + " · llama.cpp"
-    return "PolyStrata · " + name.upper()
+    return "strata · " + name.upper()
 
 
 def backend_label() -> str:
     """What the splash promises the engine is, honest about which one runs."""
     name = backend_name()
     if name == "auto":
-        return "PolyStrata's engine, as this install built it"
+        return "the strata engine, as this install built it"
     if backend_engine(name) == "llama.cpp":
         return f"llama.cpp · {BACKENDS[name]['label']}, placed by easymoe"
-    return "PolyStrata · " + BACKENDS[name]["label"]
+    return "strata · " + BACKENDS[name]["label"]
 
 
 # ---------------------------------------------------------------- the engine
@@ -270,7 +290,7 @@ def backend_label() -> str:
 def model_dirs() -> list[Path]:
     """The folders searched for plain GGUFs: `$STRATAMOE_MODELS`, then ~/models.
 
-    PolyStrata's own install is scanned separately, through the configs its
+    The engine's own install is scanned separately, through the configs its
     setup wrote; these are the files that have no config yet.
     """
     dirs: list[Path] = []
@@ -300,7 +320,7 @@ def _meta_int(meta: dict, suffix: str) -> int | None:
 def ctx_info(model: dict) -> tuple[int, float]:
     """(the window this model was trained for, f16 KV bytes per token).
 
-    PolyStrata's `--max-context` is a choice, not a ceiling: the file itself
+    The engine's `--max-context` is a choice, not a ceiling: the file itself
     says what it can hold (`<arch>.context_length`) and how big the attention
     caches are, which is what decides whether the window fits the card. Both
     are cached per file -- a redraw must not re-read a 25 GB header.
@@ -359,7 +379,7 @@ def ctx_note(model: dict, ctx: int, kv: str) -> str:
 def engine_models() -> list[dict]:
     """Every model this launcher offers, biggest first.
 
-    The installed ones come from PolyStrata's own `strata-*.json` configs, so
+    The installed ones come from the engine's own `strata-*.json` configs, so
     the engine, tokenizer, expert profile and tuned flags are all the machine's
     own measurements. The rest are GGUFs found under `model_dirs()`, each given
     a config built from the first installed model's engine.
@@ -371,7 +391,7 @@ def engine_models() -> list[dict]:
 
 
 def _installed_models() -> list[dict]:
-    """PolyStrata's installed models, one row per `strata-*.json` config."""
+    """The engine's installed models, one row per `strata-*.json` config."""
     found: list[dict] = []
     for path in sorted(TERMINAL.glob("strata-*.json")):
         if path.name.endswith(".bak"):
@@ -475,7 +495,7 @@ def _folder_models(installed: list[dict]) -> list[dict]:
                     pass
             stem = SPLIT.sub("", path.name) if split else path.stem
             ident = re.sub(r"[^a-z0-9._-]+", "-", stem.lower()).strip("-") or "model"
-            # no installed model means no PolyStrata tokenizer to lend; a
+            # no installed model means no engine tokenizer to lend; a
             # Vulkan start does not need one, llama.cpp reads the file's own
             tokenizer, note = (("", "") if not base
                                else _tokenizer_for(path, tokenizer_fallback))
@@ -614,7 +634,7 @@ def server_extra(settings: dict) -> list[str]:
 
 
 def derived_config(model: dict, settings: dict) -> Path:
-    """This start's config: PolyStrata's own, with our settings in the argv.
+    """This start's config: the engine's own, with our settings in the argv.
 
     Written to our state dir, never back into `terminal/`, so `./start-amd.sh`
     keeps working and an uninstall of the menu leaves nothing behind.
@@ -646,7 +666,7 @@ def server_argv(model: dict, settings: dict) -> list[str]:
 
 
 def with_card_env(cmd: list[str]) -> list[str]:
-    """Run the server with PolyStrata's environment (the gfx1012 opt-in and
+    """Run the server with the engine's environment (the gfx1012 opt-in and
     the ROCm wheels' library path), exactly as start-amd.sh does."""
     if not ENV_SH.is_file():
         return cmd
@@ -731,12 +751,13 @@ def start_engine(model: dict, settings: dict) -> subprocess.Popen:
         # the strata-poly start is written for a POSIX install: venv/bin/python,
         # env-amd.sh, the render group. Say that instead of half-starting it.
         # The -win64 packages pin engine "llama.cpp", so they never land here.
-        raise SystemExit(me.c("31", "stratamoe: PolyStrata's engine starts from a "
+        raise SystemExit(me.c("31", "stratamoe: the strata engine starts from a "
                               "POSIX install.")
                          + "\n  Windows: run one of the -win64 packages, which start"
                            " llama-server.exe, or the engine under WSL")
     argv = engine_argv(model, settings)
-    env = dict(os.environ, POLYSTRATA_HOME=str(ROOT), **BACKENDS[backend_name()]["env"])
+    env = dict(os.environ, **{name: str(ROOT) for name in HOME_ENV},
+               **BACKENDS[backend_name()]["env"])
     log = log_path(model, settings)
     log.parent.mkdir(parents=True, exist_ok=True)
     fh = log.open("ab")
@@ -769,7 +790,7 @@ def wait_ready(base: str, proc: subprocess.Popen, log: Path,
             body = probe(base)
             # --lazy answers /health before anything is loaded: the API is up,
             # and the model comes with the first request. llama-server answers
-            # {"status": "ok"} where PolyStrata answers {"loaded": ...}.
+            # {"status": "ok"} where the engine answers {"loaded": ...}.
             if body and (body.get("loaded") or (lazy and "loaded" in body)
                          or body.get("status") == "ok"):
                 art.clear()
@@ -842,7 +863,7 @@ def publish_pi(base: str, model: dict, settings: dict) -> None:
         raise SystemExit(me.c("31", f"stratamoe: providers in {PI_CONFIG} is not an object"))
     ctx = int(settings["ctx"])
     ceiling = int(settings["max"]) or ctx
-    providers["polystrata"] = {
+    providers["strata"] = {
         "api": "openai-completions",
         "apiKey": "none",
         "baseUrl": base.rstrip("/") + "/v1",
@@ -1014,7 +1035,7 @@ def _session(model: dict, settings: dict, base: str, ask: str | None,
             raise SystemExit(me.c("31", "stratamoe: pi is not installed.")
                              + "\n  session `chat` or `files` uses easymoe's own chat instead")
         publish_pi(base, model, settings)
-        cmd = [binary, "--provider", "polystrata", "--model", model["name"]]
+        cmd = [binary, "--provider", "strata", "--model", model["name"]]
         print("  " + me.c("2", " ".join(cmd)) + "\n", flush=True)
         return subprocess.run(cmd).returncode
     sub = "agent" if session == "files" else "run"
@@ -1733,7 +1754,7 @@ def direct(models: list[dict], saved: dict, args) -> int:
         model = models[0]
     if model is None and not args.attach:
         raise SystemExit(me.c("31", "stratamoe: no model found.")
-                         + "\n  install one with: polystrata"
+                         + "\n  install one with the engine's own installer"
                          + "\n  or put a GGUF in ~/models (or $STRATAMOE_MODELS)")
     settings = defaults(model or {}, saved)
     # an explicit flag wins over both the saved settings and the model's own
@@ -1761,7 +1782,7 @@ def direct(models: list[dict], saved: dict, args) -> int:
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(
         prog="stratamoe",
-        description="a launcher and reply-ceiling menu in front of PolyStrata's engine",
+        description="a launcher and reply-ceiling menu in front of the strata engine",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
     )
@@ -1800,13 +1821,13 @@ def main(argv: list[str]) -> int:
 
     models = engine_models()
     if not TERMINAL.is_dir() and backend_engine() != "llama.cpp":
-        raise SystemExit(me.c("31", f"stratamoe: no PolyStrata install at {ROOT}.")
-                         + "\n  install it with: polystrata"
+        raise SystemExit(me.c("31", f"stratamoe: no engine install at {ROOT}.")
+                         + "\n  run the engine's own installer first"
                          + "\n  or run a llama.cpp build with no engine: --backend vulkan"
                            " (--backend metal on a Mac)")
     if args.list:
         if not models:
-            print(f"no PolyStrata model installed under {TERMINAL}")
+            print(f"no engine model installed under {TERMINAL}")
             return 1
         for m in models:
             where = (m["config_path"].name if m.get("config_path")
@@ -1822,7 +1843,7 @@ def main(argv: list[str]) -> int:
     if (not flags_given and sys.stdin.isatty() and sys.stdout.isatty()
             and menu.HAS_RAW_TTY):
         if not models:
-            print("stratamoe: no model found yet. Install one with: polystrata,"
+            print("stratamoe: no model found yet. Install one with the engine's installer,"
                   " or put a GGUF in ~/models", file=sys.stderr)
             return 1
         return UI(models, saved).run()

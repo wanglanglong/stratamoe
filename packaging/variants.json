@@ -9,10 +9,10 @@
       "backend": "hip",
       "label": "AMD · ROCm (HIP)",
       "engine": "strata-poly",
-      "blurb": "PolyStrata's own engine on an AMD card through ROCm/HIP: the fastest path on this hardware.",
+      "blurb": "The strata engine on an AMD card through ROCm/HIP: the fastest path on this hardware.",
       "requires": [
-        "a PolyStrata install built with --backend hip (setup.sh --backend hip)",
-        "ROCm 6 or 7 from AMD's wheels (PolyStrata's venv ships them) or a system ROCm",
+        "an engine install built with --backend hip (setup.sh --backend hip)",
+        "ROCm 6 or 7 from AMD's wheels (the engine's venv ships them) or a system ROCm",
         "your user in the render group, for /dev/kfd"
       ],
       "env": {
@@ -25,7 +25,7 @@
       "backend": "vulkan",
       "label": "AMD · Vulkan (llama.cpp)",
       "engine": "llama.cpp",
-      "blurb": "The portable path: llama.cpp on Vulkan, placed by the bundled easymoe. No ROCm, no PolyStrata engine build.",
+      "blurb": "The portable path: llama.cpp on Vulkan, placed by the bundled easymoe. No ROCm, no engine build.",
       "requires": [
         "llama-server built with Vulkan on PATH (llama.cpp, or easymoe --server)",
         "an AMD driver with Vulkan 1.2"
@@ -51,9 +51,9 @@
       "backend": "sycl",
       "label": "Intel · Level Zero (SYCL)",
       "engine": "strata-poly",
-      "blurb": "PolyStrata's engine on Intel Arc through oneAPI Level Zero.",
+      "blurb": "The strata engine on Intel Arc through oneAPI Level Zero.",
       "requires": [
-        "a PolyStrata install built with --backend sycl",
+        "an engine install built with --backend sycl",
         "Intel's Level Zero runtime and the Arc driver"
       ],
       "env": {}
@@ -77,9 +77,9 @@
       "backend": "cuda",
       "label": "NVIDIA · CUDA",
       "engine": "strata-poly",
-      "blurb": "PolyStrata's own engine with the CUDA kernels: the fast path on an NVIDIA card.",
+      "blurb": "The strata engine with the CUDA kernels: the fast path on an NVIDIA card.",
       "requires": [
-        "a PolyStrata install built (or fetched) for --backend cuda",
+        "an engine install built (or fetched) for --backend cuda",
         "a CUDA 12.x capable driver"
       ],
       "env": {}

@@ -2153,7 +2153,7 @@ def running_endpoint(port: int) -> dict | None:
 # box: the 22.8 GiB IQ2_XS Qwen4 MoE streams at ~3.2 tok/s through
 # llama-server whatever the flags (it exceeds RAM, and the eager set that
 # DirectIO needs -- experts + the 10.7 GiB PLE table -- is 16.7 GiB against
-# 15.5 GiB of RAM), while PolyStrata's HIP engine serves the same file at
+# 15.5 GiB of RAM), while the strata engine serves the same file at
 # ~36.7 tok/s. No flag closes that gap; the engine does. `--url` points the
 # same chat, tools and history at the engine that is already up.
 
@@ -2218,7 +2218,7 @@ def attach(url: str) -> tuple[Server, Remote]:
         ) from None
     model = clean_id(models[0].get("id")) if models else "local"
     ctx = 0
-    # PolyStrata reports max_context on /health; llama-server reports n_ctx in
+    # the engine reports max_context on /health; llama-server reports n_ctx in
     # default_generation_settings on /props. Either way the window is the
     # engine's own number, which is what the prompt trimming should use.
     for probe, key in (("/health", "max_context"), ("/props", "default_generation_settings")):

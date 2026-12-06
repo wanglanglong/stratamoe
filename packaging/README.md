@@ -9,18 +9,17 @@ though, so the matrix is per platform rather than one list for all three.
 ## Linux
 
 Six packages, one per vendor and backend. `hip`/`cuda`/`sycl` drive the
-PolyStrata install you already have (`$POLYSTRATA_HOME`, default
-`~/polystrata`); the `vulkan` ones drive a `llama-server` built with Vulkan,
+engine install you already have (`$STRATA_HOME`, default `~/strata`); the `vulkan` ones drive a `llama-server` built with Vulkan,
 which the bundled easymoe plans and starts:
 
 | package | vendor | backend | engine |
 |---|---|---|---|
-| `stratamoe-amd-rocm` | AMD | `hip` | PolyStrata's `strata-poly` (ROCm wheels) |
+| `stratamoe-amd-rocm` | AMD | `hip` | `strata-poly` (ROCm wheels) |
 | `stratamoe-amd-vulkan` | AMD | `vulkan` | llama.cpp through the bundled easymoe |
 | `stratamoe-intel-vulkan` | Intel | `vulkan` | llama.cpp through the bundled easymoe |
-| `stratamoe-intel-sycl` | Intel | `sycl` | PolyStrata's `strata-poly` (Level Zero) |
+| `stratamoe-intel-sycl` | Intel | `sycl` | `strata-poly` (Level Zero) |
 | `stratamoe-nvidia-vulkan` | NVIDIA | `vulkan` | llama.cpp through the bundled easymoe |
-| `stratamoe-nvidia-cuda` | NVIDIA | `cuda` | PolyStrata's `strata-poly` (CUDA) |
+| `stratamoe-nvidia-cuda` | NVIDIA | `cuda` | `strata-poly` (CUDA) |
 
 The launcher reads `share/stratamoe/backend.json` (written by the package), and
 `$STRATAMOE_BACKEND` or `--backend` override it for one run. What each backend
@@ -29,7 +28,7 @@ in the `BACKEND.md` that ships inside the package.
 
 ## Windows
 
-Windows has no PolyStrata install to drive: `strata-poly` is built for a POSIX
+Windows has no engine install to drive: `strata-poly` is built for a POSIX
 tree (`venv/bin/python`, `env-amd.sh`, the `render` group for `/dev/kfd`), so a
 `hip`/`cuda`/`sycl` start cannot run natively there. The six names still ship --
 and each one is genuinely that backend -- because the zip pins **llama.cpp** for
@@ -47,7 +46,7 @@ it instead: a real `llama-server.exe`, the same planner, the same port, no WSL.
 So `stratamoe-nvidia-cuda-<version>-win64.zip` is the CUDA one on Windows too:
 it is the engine behind the name that changes, not the name. `--backend vulkan`
 works on any of the zips if the Vulkan build is the one you have, and
-`--backend hip` still means PolyStrata's HIP build (POSIX only).
+`--backend hip` still means the engine's HIP build (POSIX only).
 
 Each zip carries a `stratamoe.cmd` that pins `STRATAMOE_BACKEND_FILE` to the
 `backend.json` beside it, and an `install.ps1` that copies the tree under
