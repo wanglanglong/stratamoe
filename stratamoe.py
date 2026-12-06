@@ -92,6 +92,7 @@ def engine_root() -> Path:
 ROOT = engine_root()
 TERMINAL = ROOT / "terminal"
 SERVER = TERMINAL / "serve" / "server.py"
+TOKENIZER_TOOL = TERMINAL / "tools" / "strata_tokenizer.py"
 ENV_SH = ROOT / "env-amd.sh"
 VERSION = "0.5.1"
 # the engine's own setup makes a private env on every platform: bin/python on a
@@ -683,6 +684,50 @@ def log_path(model: dict, settings: dict) -> Path:
     return folder / f"{model['name']}-{int(settings['port'])}.log"
 
 
+def tokenizer_dir(model: dict) -> Path:
+    """The directory the server reads this model's tokenizer from.
+
+    A config setup.py wrote names its pack's `tokenizer/`; a GGUF found in a
+    folder has none named, and gets one built beside the file.
+    """
+    named = str(model["config"].get("tokenizer") or "")
+    return Path(named) if named else Path(model["path"]).parent / "tokenizer"
+
+
+def ensure_tokenizer(model: dict) -> Path:
+    """The tokenizer directory, built from the model file when it is missing.
+
+    setup.py writes `<pack>/tokenizer/vocab.json` from the GGUF's metadata as
+    one of its steps; a pack prepared before that step, or one whose step was
+    skipped, leaves serve/server.py stopping the start with "its tokenizer is
+    missing". The engine's own tool is what builds it the first time, offline
+    from the file, so it is what builds it here -- no download, and the same
+    pack the config already names.
+    """
+    tokenizer = tokenizer_dir(model)
+    if (tokenizer / "vocab.json").is_file():
+        return tokenizer
+    pack = tokenizer.parent if tokenizer.name == "tokenizer" else tokenizer
+    print("  " + me.c("33", f"the tokenizer is missing ({tokenizer}): building it"), flush=True)
+    python = VENV_PY if VENV_PY.is_file() else Path(sys.executable)
+    if not TOKENIZER_TOOL.is_file():
+        raise SystemExit(me.c("31", "stratamoe: the engine's tokenizer tool is not here.")
+                         + f"\n  {TOKENIZER_TOOL}"
+                         + "\n  the engine install looks incomplete: run its setup again")
+    run = subprocess.run([str(python), str(TOKENIZER_TOOL), "--gguf", str(model["path"]),
+                          "--out", str(pack)], capture_output=True, text=True)
+    built = pack / "tokenizer"
+    if not (built / "vocab.json").is_file():
+        said = (run.stderr or run.stdout or "").strip().splitlines()[-6:]
+        raise SystemExit(me.c("31", "stratamoe: the tokenizer could not be built.")
+                         + "".join("\n  " + line for line in said)
+                         + "\n  build it by hand with the engine's own tool:"
+                         + f"\n  {python} {TOKENIZER_TOOL} --gguf {model['path']} --out {pack}")
+    model["config"]["tokenizer"] = str(built)
+    print("  " + me.c("32", f"tokenizer built: {built}"), flush=True)
+    return built
+
+
 def server_argv(model: dict, settings: dict) -> list[str]:
     python = VENV_PY if VENV_PY.is_file() else Path(sys.executable)
     return [str(python), str(SERVER), "--engine", "strata",
@@ -907,6 +952,7 @@ def run_session(model: dict, settings: dict, attach_to: str | None = None,
             _card(model, shown, base, engine=str(live.get("model") or "another engine"))
         else:
             shown = dict(settings)
+            ensure_tokenizer(model)         # before the card: a repair changes what it says
             _card(model, shown, base)
             proc = start_engine(model, settings)
             wait_ready(base, proc, log_path(model, settings), lazy=bool(settings["lazy"]))
