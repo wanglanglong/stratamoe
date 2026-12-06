@@ -69,7 +69,11 @@ that is the whole setup. `PREFIX=~/.local` keeps that folder yours; after a
 The engine is separate and is the only engine: the install PolyStrata's own
 setup makes on this platform -- `./setup.sh` on Linux and macOS,
 `START-HERE.bat` (or `python setup.py`) on Windows -- built for the same
-backend. It lives in `terminal/` inside that setup; `stratamoe` looks for it at
+backend. `install.sh` makes that install when the machine has none: it clones
+PolyStrata into `$STRATA_HOME` (default `~/strata`) and runs its `setup.sh`
+with the package's backend, which compiles the engine and installs a model
+(`STRATAMOE_SKIP_ENGINE=1` skips that half). It lives in `terminal/` inside that
+setup; `stratamoe` looks for it at
 `$STRATA_HOME`, then `~/strata`, `~/polystrata` and `~/PolyStrata`, never ships
 or substitutes one, and says where it looked when it finds nothing.
 `--attach http://127.0.0.1:8080` still talks to an engine someone else started.
@@ -241,8 +245,9 @@ are; 0.3.0 and later ship the engine only.
 
 ## What it will not do
 
-- Compile or install the engine. The engine's own `setup.sh` does that, and the
-  package's backend has to match it.
+- Compile the engine itself. When no engine is installed, `install.sh` runs the
+  engine's own `setup.sh` for the package's backend: the compile there is the
+  engine's, not this package's.
 - Fit a window the card cannot hold. The KV size in the `context` note is an
   estimate from the header; `kv whole` off and a smaller KV format are the two
   ways to make a big window fit.

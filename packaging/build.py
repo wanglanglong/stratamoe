@@ -53,23 +53,113 @@ export STRATAMOE_BACKEND_FILE
 exec python3 "$lib/stratamoe.py" "$@"
 """
 
-INSTALL = """#!/bin/sh
-# Install stratamoe into a prefix. The engine it drives is separate: every
-# variant needs an engine install of the same backend ($STRATA_HOME).
-#
-#     ./install.sh                 # /usr/local
-#     PREFIX=$HOME/.local ./install.sh
-set -e
-prefix=${PREFIX:-/usr/local}
-cd "$(dirname "$0")"
-install -d "$prefix/bin" "$prefix/lib" "$prefix/share"
-cp -a usr/lib/stratamoe "$prefix/lib/"
-cp -a usr/share/stratamoe "$prefix/share/"
-install -m 755 usr/bin/stratamoe "$prefix/bin/stratamoe"
-install -m 755 uninstall.sh "$prefix/bin/stratamoe-uninstall"
-echo "stratamoe installed: $prefix/bin/stratamoe"
-echo "to remove it again: $prefix/bin/stratamoe-uninstall --purge"
+# The engine half of both POSIX installers: fetch PolyStrata's engine when this
+# machine has none, leave an install that is already there alone. It is appended
+# to the Linux and the macOS installer, with @BACKEND_JSON@ the path to this
+# package's backend.json inside the unpacked archive.
+ENGINE_INSTALL = """
+# ---------------------------------------------------------------- the engine
+# The backend this package pins, so setup builds the engine stratamoe will drive.
+backend=$(grep '"backend"' "$here/@BACKEND_JSON@" | head -n 1 | cut -d'"' -f4)
+
+# An engine a start can use: the server stratamoe runs, and the private env the
+# engine's setup made for it. A checkout without the env is a build that never
+# finished, and setup is what finishes it.
+engine_ready() {
+	[ -f "$1/terminal/serve/server.py" ] && [ -x "$1/terminal/.venv/bin/python" ]
+}
+
+# Where stratamoe looks, in its order: $STRATA_HOME (or the older
+# $POLYSTRATA_HOME), else the first of these home folders that holds an engine.
+engine_root=${STRATA_HOME:-${POLYSTRATA_HOME:-}}
+if [ -z "$engine_root" ]; then
+	for candidate in "$HOME/strata" "$HOME/polystrata" "$HOME/PolyStrata"; do
+		if engine_ready "$candidate"; then
+			engine_root=$candidate
+			break
+		fi
+	done
+fi
+[ -n "$engine_root" ] || engine_root=$HOME/strata
+
+if engine_ready "$engine_root"; then
+	echo "the strata engine is already installed: $engine_root"
+	echo "start it with: stratamoe"
+	exit 0
+fi
+
+if [ -e "$engine_root" ] && [ ! -f "$engine_root/setup.sh" ]; then
+	echo "install.sh: $engine_root is not a PolyStrata checkout." >&2
+	echo "  move it aside, or point STRATA_HOME at where the engine should go." >&2
+	exit 1
+fi
+
+echo "no strata engine at $engine_root: installing PolyStrata's"
+if [ ! -f "$engine_root/setup.sh" ]; then
+	command -v git >/dev/null 2>&1 || {
+		echo "install.sh: git is needed to fetch PolyStrata (install git first)." >&2
+		exit 1
+	}
+	git clone --depth 1 https://github.com/simplexai-labs/PolyStrata.git "$engine_root"
+fi
+
+cd "$engine_root"
+# The engine's setup asks for this opt-in on gfx101X (RX 5500, Radeon Pro
+# 5500M) and ignores it on every other GPU.
+if [ "$backend" = hip ]; then
+	STRATA_EXPERIMENTAL_GFX1012=1
+	export STRATA_EXPERIMENTAL_GFX1012
+fi
+# setup installs the engine and a model, and leaves starting it to stratamoe.
+if [ -n "$backend" ]; then
+	./setup.sh --backend "$backend" --yes --no-start
+else
+	./setup.sh --yes --no-start
+fi
+
+echo
+echo "the engine is at $engine_root -- start it with: stratamoe"
 """
+
+INSTALL = """#!/bin/sh
+# Install stratamoe into a prefix, and the engine it drives with it.
+#
+# stratamoe runs one engine: PolyStrata's own build, compiled for one vendor's
+# backend. With no engine install under $STRATA_HOME (default ~/strata) this
+# fetches PolyStrata there and runs the engine's own setup.sh with this
+# package's backend from backend.json; an engine already installed is left
+# exactly as it is.
+#
+#     ./install.sh                          # /usr/local
+#     PREFIX=$HOME/.local ./install.sh      # no sudo
+#     STRATA_HOME=/opt/strata ./install.sh  # engine somewhere else
+#     STRATAMOE_SKIP_ENGINE=1 ./install.sh  # stratamoe only
+set -e
+here=$(cd "$(dirname "$0")" && pwd)
+cd "$here"
+prefix=${PREFIX:-/usr/local}
+engine_only=0
+[ "${1:-}" = "--engine-only" ] && engine_only=1
+
+if [ "$engine_only" = 0 ]; then
+	install -d "$prefix/bin" "$prefix/lib" "$prefix/share"
+	cp -a usr/lib/stratamoe "$prefix/lib/"
+	cp -a usr/share/stratamoe "$prefix/share/"
+	install -m 755 usr/bin/stratamoe "$prefix/bin/stratamoe"
+	install -m 755 uninstall.sh "$prefix/bin/stratamoe-uninstall"
+	echo "stratamoe installed: $prefix/bin/stratamoe"
+	echo "to remove it again: $prefix/bin/stratamoe-uninstall --purge"
+
+	[ "${STRATAMOE_SKIP_ENGINE:-0}" = 1 ] && exit 0
+
+	# sudo makes the prefix root's, but the engine lives in the user's home and
+	# has to stay theirs: hand that half to the user who ran it, with their HOME.
+	if [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ]; then
+		exec sudo -u "$SUDO_USER" -H env "STRATA_HOME=${STRATA_HOME:-}" sh "$here/install.sh" --engine-only
+	fi
+fi
+""" + ENGINE_INSTALL.replace("@BACKEND_JSON@",
+                             "usr/share/stratamoe/backend.json")
 
 
 def write(path: Path, text: str, mode: int = 0o644) -> None:
@@ -90,8 +180,34 @@ def backend_file(variant: dict) -> str:
     }, indent=1) + "\n"
 
 
-def doc(variant: dict) -> str:
+def engine_doc(variant: dict, deb: bool) -> str:
+    """The BACKEND.md paragraph about the engine the installer makes."""
+    text = (
+        "## Getting the engine\n\n"
+        "With no engine install, `install.sh` fetches PolyStrata into `$STRATA_HOME`\n"
+        "(default `~/strata`) and runs the engine's own setup for this package's\n"
+        f"backend (`--backend {variant['backend']}`). That compiles the engine for the\n"
+        "card and installs a model; `stratamoe` starts it.\n\n"
+    )
+    if deb:
+        text += (
+            "A `.deb` install writes only this package, so there the same setup runs\n"
+            f"by hand: `setup.sh --backend {variant['backend']}` in a PolyStrata\n"
+            "checkout.\n\n"
+        )
+    return text
+
+
+def doc(variant: dict, engine: str = "linux") -> str:
+    """The BACKEND.md shipped with this package: what it needs, how it gets its
+    engine (`engine="none"` leaves that out, as the Windows zip's own text
+    covers it), where models go, how to remove it."""
     needs = "\n".join(f"  - {line}" for line in variant.get("requires") or [])
+    getting = ""
+    if engine == "linux":
+        getting = engine_doc(variant, deb=True)
+    elif engine == "mac":
+        getting = engine_doc(variant, deb=False)
     return (
         f"# stratamoe-{variant['slug']}\n\n"
         f"{variant['label']}\n\n"
@@ -100,7 +216,7 @@ def doc(variant: dict) -> str:
         f"and runs the strata engine on this vendor's hardware; "
         f"`stratamoe --backend auto` or "
         f"`STRATAMOE_BACKEND=<name>` changes it for one run.\n\n"
-        f"## What it needs\n\n{needs}\n\n"
+        f"## What it needs\n\n{needs}\n\n{getting}"
         f"The full manual is the project README; `stratamoe doctor` in the menu\n"
         f"(or `stratamoe --list`) says what this machine actually has.\n\n"
         f"## Where the models go\n\n"
@@ -282,7 +398,7 @@ WIN_COMMON = (
 
 
 def win_doc(variant: dict) -> str:
-    return doc(variant) + "\n" + WIN_COMMON.format(backend=variant["backend"])
+    return doc(variant, engine="none") + "\n" + WIN_COMMON.format(backend=variant["backend"])
 
 
 def build_zip(variant: dict, root: Path, dist: Path) -> Path:
@@ -309,30 +425,45 @@ def build_zip(variant: dict, root: Path, dist: Path) -> Path:
 
 
 MAC_INSTALL = """#!/bin/sh
-# install @PACKAGE@ into a prefix; POSIX sh and python3, so a Mac is fine.
+# install @PACKAGE@ into a prefix, and the Metal engine with it; POSIX sh and
+# python3, so a Mac is fine.
 #
-#     ./install.sh                    # /usr/local
+#     ./install.sh                         # /usr/local
 #     PREFIX=$HOME/.local ./install.sh
+#     STRATAMOE_SKIP_ENGINE=1 ./install.sh
 set -e
 prefix=${PREFIX:-/usr/local}
 here=$(cd "$(dirname "$0")" && pwd)
-install -d "$prefix/bin" "$prefix/lib/stratamoe" "$prefix/share/stratamoe"
-cp -a "$here/lib/stratamoe/." "$prefix/lib/stratamoe/"
-cp -a "$here/share/stratamoe/." "$prefix/share/stratamoe/"
-# the shim works the backend file out from its own location, so it needs no
-# readlink -f (BSD readlink does not have one)
-cat > "$prefix/bin/stratamoe" <<'SHIM'
+engine_only=0
+[ "${1:-}" = "--engine-only" ] && engine_only=1
+
+if [ "$engine_only" = 0 ]; then
+	install -d "$prefix/bin" "$prefix/lib/stratamoe" "$prefix/share/stratamoe"
+	cp -a "$here/lib/stratamoe/." "$prefix/lib/stratamoe/"
+	cp -a "$here/share/stratamoe/." "$prefix/share/stratamoe/"
+	# the shim works the backend file out from its own location, so it needs no
+	# readlink -f (BSD readlink does not have one)
+	cat > "$prefix/bin/stratamoe" <<'SHIM'
 #!/bin/sh
 here=$(cd "$(dirname "$0")" && pwd)
 : "${STRATAMOE_BACKEND_FILE:=$here/../share/stratamoe/backend.json}"
 export STRATAMOE_BACKEND_FILE
 exec python3 "$here/../lib/stratamoe/stratamoe.py" "$@"
 SHIM
-chmod 755 "$prefix/bin/stratamoe"
-install -m 755 "$here/uninstall.sh" "$prefix/bin/stratamoe-uninstall"
-echo "stratamoe installed: $prefix/bin/stratamoe"
-echo "to remove it again: $prefix/bin/stratamoe-uninstall --purge"
-"""
+	chmod 755 "$prefix/bin/stratamoe"
+	install -m 755 "$here/uninstall.sh" "$prefix/bin/stratamoe-uninstall"
+	echo "stratamoe installed: $prefix/bin/stratamoe"
+	echo "to remove it again: $prefix/bin/stratamoe-uninstall --purge"
+
+	[ "${STRATAMOE_SKIP_ENGINE:-0}" = 1 ] && exit 0
+
+	# sudo makes the prefix root's, but the engine lives in the user's home and
+	# has to stay theirs: hand that half to the user who ran it, with their HOME.
+	if [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ]; then
+		exec sudo -u "$SUDO_USER" -H env "STRATA_HOME=${STRATA_HOME:-}" sh "$here/install.sh" --engine-only
+	fi
+fi
+""" + ENGINE_INSTALL.replace("@BACKEND_JSON@", "share/stratamoe/backend.json")
 
 MAC_COMMON = (
     "## macOS\n\n"
@@ -347,7 +478,7 @@ MAC_COMMON = (
 
 
 def mac_doc(variant: dict) -> str:
-    return doc(variant) + "\n" + MAC_COMMON
+    return doc(variant, engine="mac") + "\n" + MAC_COMMON
 
 def build_macos(variant: dict, root: Path, dist: Path) -> Path:
     """The macOS archive: one universal tree, the shell installer beside it."""

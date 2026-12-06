@@ -93,14 +93,14 @@ ROOT = engine_root()
 TERMINAL = ROOT / "terminal"
 SERVER = TERMINAL / "serve" / "server.py"
 ENV_SH = ROOT / "env-amd.sh"
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 # the engine's own setup makes a private env on every platform: bin/python on a
 # POSIX install, Scripts/python.exe on Windows
 VENV_PY = (TERMINAL / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
 # The folder this copy was installed into. `models/` below it is where a GGUF
 # goes, so setting up is: unpack, drop the file in, run stratamoe.
 INSTALL = Path(__file__).resolve().parent
-UI = INSTALL / "stratamoe_ui.py"
+UI_PY = INSTALL / "stratamoe_ui.py"   # not `UI`: the menu class below has that name
 PI_CONFIG = HOME / ".pi" / "agent" / "models.json"
 STATE = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local" / "share") / "stratamoe"
 CONFIG_PATH = STATE / "config.json"
@@ -1042,7 +1042,7 @@ def _session(model: dict, settings: dict, base: str, ask: str | None,
         print("  " + me.c("2", " ".join(cmd)) + "\n", flush=True)
         return subprocess.run(cmd).returncode
     sub = "agent" if session == "files" else "run"
-    cmd = [sys.executable, str(UI), sub, "--url", base,
+    cmd = [sys.executable, str(UI_PY), sub, "--url", base,
            "--max", str(ceiling), "--temp", sample]
     if session == "files":
         work = str(settings["dir"] or "").strip()
