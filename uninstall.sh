@@ -39,9 +39,9 @@ stratamoe-uninstall: remove an installed stratamoe
 A .deb is removed with apt instead, because dpkg owns its files:
   sudo apt remove stratamoe-nvidia-cuda
 
-Settings, logs and history live in $XDG_DATA_HOME/stratamoe and
-$XDG_DATA_HOME/easymoe (default ~/.local/share), and they are only removed
-when you pass --purge. A system-wide install keeps its models folder in
+Settings, logs and history live in $XDG_DATA_HOME/stratamoe (default
+~/.local/share), and they are only removed when you pass --purge. A
+system-wide install keeps its models folder in
 $XDG_DATA_HOME/stratamoe/models, so --purge moves those .gguf files to
 ~/models first unless you also pass --models.
 USAGE
@@ -119,6 +119,7 @@ purge_state() {
 			fi
 		done
 	fi
+	# the easymoe folders are what versions before 0.3.0 wrote; cleared as well
 	for d in "$data/stratamoe" "$data/easymoe" "$conf/easymoe" "$cache/easymoe"; do
 		[ -e "$d" ] || continue
 		say "removing $d"

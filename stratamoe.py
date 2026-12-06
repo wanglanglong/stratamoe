@@ -7,7 +7,7 @@ same expert profile -- with the context, the KV format, the speculation window
 and the thread count you see on the screen. Then the session you picked talks to
 it: `pi` (the engine's model entry is rewritten with the reply ceiling you
 chose, so a tool call is no longer cut off at pi's 16k default), `chat` or
-`files` (easymoe's terminal chat and tools, pointed at the engine with
+`files` (stratamoe's terminal chat and tools, pointed at the engine with
 `--url`), or `serve` (the OpenAI/Anthropic API left up).
 
 The models are the ones the engine's setup installed -- every
@@ -46,7 +46,7 @@ question and quit.
 context leaves". pi caps every request at its model entry's `maxTokens`, and
 an entry without one gets 16384 -- which is the 16k a large `write` tool call
 runs into. This menu writes the number you pick into `~/.pi/agent/models.json`
-before pi starts, and hands it to easymoe's chat as `--max`.
+before pi starts, and hands it to stratamoe's chat as `--max`.
 """
 
 from __future__ import annotations
@@ -66,8 +66,8 @@ from pathlib import Path
 
 HOME = Path.home()
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import easymoe_core as me  # noqa: E402  colours, sizes, the stars, and the chat behind --url
-import easymoe as menu  # noqa: E402  the raw terminal reader the menu is built on
+import stratamoe_core as me  # noqa: E402  colours, sizes, the stars, and the chat behind --url
+import stratamoe_ui as menu  # noqa: E402  the raw terminal reader the menu is built on
 
 # The engine's own install-root variable: the current spelling first, the
 # older one kept so an install that already exists still resolves.
@@ -93,12 +93,12 @@ ROOT = engine_root()
 TERMINAL = ROOT / "terminal"
 SERVER = TERMINAL / "serve" / "server.py"
 ENV_SH = ROOT / "env-amd.sh"
-VERSION = "0.2.1"
+VERSION = "0.3.0"
 VENV_PY = TERMINAL / ".venv" / "bin" / "python"
 # The folder this copy was installed into. `models/` below it is where a GGUF
 # goes, so setting up is: unpack, drop the file in, run stratamoe.
 INSTALL = Path(__file__).resolve().parent
-EASYMOE = INSTALL / "easymoe.py"
+UI = INSTALL / "stratamoe_ui.py"
 PI_CONFIG = HOME / ".pi" / "agent" / "models.json"
 STATE = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local" / "share") / "stratamoe"
 CONFIG_PATH = STATE / "config.json"
@@ -110,11 +110,10 @@ USER_MODELS = STATE / "models"
 MODELS = INSTALL / "models" if os.access(INSTALL, os.W_OK) else USER_MODELS
 MODELS_NOTE = "PUT-MODELS-HERE.txt"
 
-# Which engine a start runs on. The engine compiles `strata-poly` for one GPU
-# family at a time -- AMD's ROCm/HIP wheels, NVIDIA's CUDA, Intel's Level Zero
-# (SYCL) -- and a start drives whichever of those the install is. `vulkan` is
-# the portable one: strata-poly has no Vulkan build for text, so the same menu
-# runs the same file through llama.cpp instead, placed by the bundled easymoe.
+# Which engine build a start drives. There is exactly one engine -- `strata-poly`
+# -- and the engine's setup compiles it for one GPU family at a time: AMD's
+# ROCm/HIP wheels, NVIDIA's CUDA, Intel's Level Zero (SYCL). A backend names that
+# build and nothing else; the launcher never substitutes a second engine.
 BACKENDS = {
     "auto": {"label": "", "engine": "strata-poly", "env": {}},
     "hip": {"label": "AMD ROCm (HIP)", "engine": "strata-poly",
@@ -122,15 +121,11 @@ BACKENDS = {
             "env": {"STRATA_EXPERIMENTAL_GFX1012": "1"}},
     "cuda": {"label": "NVIDIA CUDA", "engine": "strata-poly", "env": {}},
     "sycl": {"label": "Intel Arc (Level Zero)", "engine": "strata-poly", "env": {}},
-    "vulkan": {"label": "Vulkan", "engine": "llama.cpp", "env": {}},
-    # macOS: no ROCm, no CUDA, no Level Zero, and llama.cpp reaches the Apple
-    # GPU through Metal, so that is the whole engine on a Mac.
-    "metal": {"label": "Apple Metal", "engine": "llama.cpp", "env": {}},
 }
 BACKEND_FILE = Path("/usr/share/stratamoe/backend.json")
 _ACTIVE_BACKEND = "auto"
 
-# easymoe's block letters, plus the two this name needs
+# stratamoe's block letters, plus the two this name needs
 FONT = dict(menu.FONT)
 FONT.update({
     "T": ["█▀▀▀█", "  █  ", "  ▀  "],
@@ -145,7 +140,7 @@ MAX_CHOICES = [0, 8192, 16384, 32768, 49152, 65536]
 SESSION_CHOICES = ["pi", "chat", "files", "serve", "harness"]
 SESSION_HELP = {
     "pi": "coding agent, reply ceiling above 16k",
-    "chat": "easymoe's terminal chat",
+    "chat": "stratamoe's terminal chat",
     "files": "chat + ls/read/grep/write/run here",
     "serve": "leave the API up",
     "harness": "start the API, hand over",
@@ -201,7 +196,7 @@ SPLIT = re.compile(r"-(\d{5})-of-(\d{5})\.gguf$", re.IGNORECASE)
 
 
 def splash() -> str:
-    """STRATA MOE in the same block letters easymoe's banner uses."""
+    """STRATA MOE in the same block letters stratamoe's banner uses."""
     word = "STRATA MOE"
     return "\n".join(" ".join(FONT[ch][row] for ch in word) for row in range(3))
 
@@ -226,9 +221,9 @@ def ram_text(mib: int) -> str:
 def package_pin() -> dict:
     """The `backend.json` of the package that installed this copy.
 
-    Each package writes `share/stratamoe/backend.json` beside the source, so
-    `stratamoe-amd-rocm` and `stratamoe-amd-vulkan` are not the same file with
-    two names. A plain checkout has no such file and stays `auto`.
+    Each package writes `share/stratamoe/backend.json`, so `stratamoe-amd-rocm`
+    and `stratamoe-nvidia-cuda` are not the same file with two names. A plain
+    checkout has no such file and stays `auto`.
     """
     path = Path(os.environ.get("STRATAMOE_BACKEND_FILE") or BACKEND_FILE).expanduser()
     try:
@@ -240,25 +235,6 @@ def package_pin() -> dict:
 
 def backend_from_file() -> str:
     return str(package_pin().get("backend") or "").strip().lower()
-
-
-def backend_engine(name: str | None = None) -> str:
-    """Which engine a backend runs here: the package may pin a different one.
-
-    On Linux the backend and the engine are the same choice -- `hip` means
-    the engine's ROCm build. On Windows nothing of it starts natively,
-    so the `cuda`/`hip`/`sycl` zips run llama.cpp's `llama-server.exe` built for
-    that backend instead. A package therefore carries both, and its `engine`
-    applies only to the backend it pins: `--backend hip` on a CUDA zip still
-    means the engine's HIP build.
-    """
-    name = name or backend_name()
-    pin = package_pin()
-    pinned = str(pin.get("backend") or "").strip().lower()
-    engine = str(pin.get("engine") or "").strip()
-    if pinned == name and engine in ("strata-poly", "llama.cpp"):
-        return engine
-    return BACKENDS[name]["engine"]
 
 
 def set_backend(name: str | None) -> str:
@@ -282,18 +258,14 @@ def backend_short() -> str:
     name = backend_name()
     if name == "auto":
         return "the strata engine"
-    if backend_engine(name) == "llama.cpp":
-        return BACKENDS[name]["label"] + " · llama.cpp"
     return "strata · " + name.upper()
 
 
 def backend_label() -> str:
-    """What the splash promises the engine is, honest about which one runs."""
+    """What the splash promises the engine is."""
     name = backend_name()
     if name == "auto":
         return "the strata engine, as this install built it"
-    if backend_engine(name) == "llama.cpp":
-        return f"llama.cpp · {BACKENDS[name]['label']}, placed by easymoe"
     return "strata · " + BACKENDS[name]["label"]
 
 
@@ -546,8 +518,7 @@ def _folder_models(installed: list[dict]) -> list[dict]:
                     pass
             stem = SPLIT.sub("", path.name) if split else path.stem
             ident = re.sub(r"[^a-z0-9._-]+", "-", stem.lower()).strip("-") or "model"
-            # no installed model means no engine tokenizer to lend; a
-            # Vulkan start does not need one, llama.cpp reads the file's own
+            # no installed model means no engine tokenizer to lend
             tokenizer, note = (("", "") if not base
                                else _tokenizer_for(path, tokenizer_fallback))
             engine_args_list = ["--model", str(path), "--max-context", str(ctx),
@@ -742,7 +713,7 @@ def ensure_card_access(argv: list[str]) -> None:
     if os.name != "posix":
         return                      # no /dev/kfd, no `sg`: nothing to re-exec into
     if backend_name() not in ("auto", "hip"):
-        return                      # CUDA, Level Zero and Vulkan need no /dev/kfd
+        return                      # CUDA and Level Zero need no /dev/kfd
     kfd = Path("/dev/kfd")
     if not kfd.exists() or os.access(kfd, os.R_OK | os.W_OK):
         return
@@ -774,38 +745,22 @@ def tail(path: Path, lines: int = 12) -> list[str]:
     return text[-lines:]
 
 
-def llama_argv(model: dict, settings: dict) -> list[str]:
-    """The Vulkan start: llama.cpp's server, placed by the bundled easymoe.
-
-    Same menu, same models, same port; easymoe's planner picks `-ngl`, the
-    experts that stay in RAM and DirectIO, and llama-server speaks the same
-    OpenAI API, so every session and `--attach` below works unchanged.
-    """
-    return [sys.executable, str(EASYMOE), "serve", str(model["path"]),
-            "--alias", str(model["name"]),
-            "--ctx", str(int(settings["ctx"])),
-            "--cache-mib", "-1",
-            "--port", str(int(settings["port"]))]
-
-
 def engine_argv(model: dict, settings: dict) -> list[str]:
+    """The argv for this start, on the engine build this install was made for."""
     name = backend_name()
-    if backend_engine(name) == "llama.cpp":
-        return llama_argv(model, settings)
     if name in ("auto", "hip"):
         return with_card_env(server_argv(model, settings))
     return server_argv(model, settings)
 
 
 def start_engine(model: dict, settings: dict) -> subprocess.Popen:
-    if os.name != "posix" and backend_engine() != "llama.cpp":
-        # the strata-poly start is written for a POSIX install: venv/bin/python,
-        # env-amd.sh, the render group. Say that instead of half-starting it.
-        # The -win64 packages pin engine "llama.cpp", so they never land here.
+    if os.name != "posix":
+        # the engine's start is a POSIX install: venv/bin/python, env-amd.sh, the
+        # render group. Nothing else starts in its place.
         raise SystemExit(me.c("31", "stratamoe: the strata engine starts from a "
                               "POSIX install.")
-                         + "\n  Windows: run one of the -win64 packages, which start"
-                           " llama-server.exe, or the engine under WSL")
+                         + "\n  it needs venv/bin/python, env-amd.sh and the render"
+                           " group, so Windows is not supported")
     argv = engine_argv(model, settings)
     env = dict(os.environ, **{name: str(ROOT) for name in HOME_ENV},
                **BACKENDS[backend_name()]["env"])
@@ -825,7 +780,7 @@ def start_engine(model: dict, settings: dict) -> subprocess.Popen:
 
 def wait_ready(base: str, proc: subprocess.Popen, log: Path,
                timeout: float = 300.0, lazy: bool = False) -> None:
-    """Wait for the API, with easymoe's star field instead of a blank minute."""
+    """Wait for the API, with stratamoe's star field instead of a blank minute."""
     began = time.monotonic()
     art = me.LoadingArt("loading the model into the card")
     shown = -1
@@ -840,8 +795,7 @@ def wait_ready(base: str, proc: subprocess.Popen, log: Path,
                                  + f"\n  the whole log: {log}")
             body = probe(base)
             # --lazy answers /health before anything is loaded: the API is up,
-            # and the model comes with the first request. llama-server answers
-            # {"status": "ok"} where the engine answers {"loaded": ...}.
+            # and the model comes with the first request.
             if body and (body.get("loaded") or (lazy and "loaded" in body)
                          or body.get("status") == "ok"):
                 art.clear()
@@ -984,19 +938,14 @@ def _card(model: dict, settings: dict, base: str, engine: str | None = None) -> 
                                                       + (f" · {model['arch']}" if model.get("arch") else "")))
         print("    window   " + f"{int(settings['ctx'])} tokens" + me.c("2",
               f"  ·  replies up to {replies}"))
-        if backend_engine() == "llama.cpp":
-            print("    engine   " + me.c("2", "llama.cpp · layers on the card,"
-                                         " experts in RAM, the rest from disk"))
-        else:
-            print("    engine   " + f"kv {settings['kv']}" + me.c("2",
-                  " · whole window" if settings["kv_whole"] else " · grows with the chat")
-                  + me.c("2", f"  ·  window {settings['window']}  ·  threads {settings['threads']}"))
+        print("    engine   " + f"kv {settings['kv']}" + me.c("2",
+              " · whole window" if settings["kv_whole"] else " · grows with the chat")
+              + me.c("2", f"  ·  window {settings['window']}  ·  threads {settings['threads']}"))
         if int(settings["idle"] or 0) > 0:
             print("    idle     " + me.c("2",
                   f"unloads the model after {idle_text(int(settings['idle']))} quiet"))
     print("    openai   " + base + "/v1" + me.c("2", "   ·   /v1/chat/completions, /v1/responses"))
-    if (engine is None and model.get("config_path") is None
-            and backend_engine() != "llama.cpp"):
+    if engine is None and model.get("config_path") is None:
         print("    config   " + me.c("2", "built here: the installed engine, this file, its own cache")
               + me.c("2", f"  ·  {menu.short_path(str(model['source']))}"))
     if engine is None and model.get("tokenizer_note"):
@@ -1038,7 +987,7 @@ def _harness_session(settings: dict, base: str, model: dict, model_id: str,
         wanted = command[0] if command else name
         raise SystemExit(me.c("31", f"stratamoe: {wanted} is not on PATH.")
                          + "\n  h in the menu lists what is installed"
-                         + "\n  session `chat` or `files` uses easymoe's own chat instead")
+                         + "\n  session `chat` or `files` uses stratamoe's own chat instead")
     try:
         env, extra, notes = me.prepare_harness(name, url, model_id, ctx)
     except me.HarnessNeedsConfig as exc:
@@ -1084,13 +1033,13 @@ def _session(model: dict, settings: dict, base: str, ask: str | None,
         binary = pi_binary()
         if not (Path(binary).is_file() or shutil.which(binary)):
             raise SystemExit(me.c("31", "stratamoe: pi is not installed.")
-                             + "\n  session `chat` or `files` uses easymoe's own chat instead")
+                             + "\n  session `chat` or `files` uses stratamoe's own chat instead")
         publish_pi(base, model, settings)
         cmd = [binary, "--provider", "strata", "--model", model["name"]]
         print("  " + me.c("2", " ".join(cmd)) + "\n", flush=True)
         return subprocess.run(cmd).returncode
     sub = "agent" if session == "files" else "run"
-    cmd = [sys.executable, str(EASYMOE), sub, "--url", base,
+    cmd = [sys.executable, str(UI), sub, "--url", base,
            "--max", str(ceiling), "--temp", sample]
     if session == "files":
         work = str(settings["dir"] or "").strip()
@@ -1596,7 +1545,7 @@ class UI:
 
     # -- running -------------------------------------------------------
     def plan(self) -> None:
-        """Print the whole argv a start would run, like `easymoe plan`."""
+        """Print the whole argv a start would run, like `stratamoe plan`."""
         self.term.leave()
         try:
             print()
@@ -1746,11 +1695,6 @@ class UI:
 
 def _flag_summary(model: dict, settings: dict) -> list[str]:
     """The flags this start sets, as the screen under the rows prints them."""
-    if backend_engine() == "llama.cpp":
-        # the engine rows below are strata-poly's: on Vulkan the placement is
-        # easymoe's, so the line shows what actually starts instead
-        return ["--ctx", str(int(settings["ctx"])),
-                "--port", str(int(settings["port"])), "--cache-mib -1"]
     args = engine_args(model, settings)
     keep = ("--kv", "--kv-whole", "--window", "--lookup",
             "--expert-swaps", "--vram-reserve-mib", "--ram-experts-mib",
@@ -1860,9 +1804,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--dry-run", action="store_true",
                     help="print the config and argv a start would use")
     ap.add_argument("--backend", choices=sorted(BACKENDS),
-                    help="engine backend: hip (AMD ROCm), cuda (NVIDIA), "
-                         "sycl (Intel Arc), vulkan (llama.cpp) or metal (Apple); "
-                         "the package's own by default")
+                    help="engine build: hip (AMD ROCm), cuda (NVIDIA) or "
+                         "sycl (Intel Arc); the package's own by default")
     ap.add_argument("--version", action="version", version=f"stratamoe {VERSION}")
     args = ap.parse_args(argv)
     set_backend(args.backend)
@@ -1873,11 +1816,10 @@ def main(argv: list[str]) -> int:
 
     where = models_dir()
     models = engine_models()
-    if not TERMINAL.is_dir() and backend_engine() != "llama.cpp":
+    if not TERMINAL.is_dir():
         raise SystemExit(me.c("31", f"stratamoe: no engine install at {ROOT}.")
                          + "\n  run the engine's own installer first"
-                         + "\n  or run a llama.cpp build with no engine: --backend vulkan"
-                           " (--backend metal on a Mac)")
+                         + "\n  (setup.sh --backend hip|cuda|sycl in its tree)")
     if args.list:
         if not models:
             print(f"no engine model installed under {TERMINAL}",

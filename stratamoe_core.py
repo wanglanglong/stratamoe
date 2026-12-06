@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-easymoe -- big MoE on the edge.
+stratamoe -- big MoE on the edge.
 
 A placement planner and terminal chat for mixture-of-experts GGUF models on
 machines that cannot hold them whole: the dense trunk and as many expert
@@ -8,23 +8,23 @@ layers as fit stay on the GPU, the rest lives in RAM or is paged in from the
 NVMe through mmap.
 
 This is not a new inference engine. Every tensor is computed by llama.cpp's
-llama-server; easymoe reads the GGUF tensor table, decides where each part
+llama-server; stratamoe reads the GGUF tensor table, decides where each part
 should live on *this* machine, and drives llama-server with the matching
 --n-gpu-layers / --n-cpu-moe flags.
 
-    ./easymoe.py art
-    ./easymoe.py doctor
-    ./easymoe.py plan MODEL.gguf
-    ./easymoe.py run  MODEL.gguf
-    ./easymoe.py run  MODEL.gguf --ask "hello"     # one turn, then exit
+    ./stratamoe_ui.py art
+    ./stratamoe_ui.py doctor
+    ./stratamoe_ui.py plan MODEL.gguf
+    ./stratamoe_ui.py run  MODEL.gguf
+    ./stratamoe_ui.py run  MODEL.gguf --ask "hello"     # one turn, then exit
 
-    ./easymoe.py run  MODEL.gguf --resume FILE    # carry on a kept conversation
+    ./stratamoe_ui.py run  MODEL.gguf --resume FILE    # carry on a kept conversation
 
-    ./easymoe.py agent MODEL.gguf --dir ~/proj    # chat that can touch files
-    ./easymoe.py run  --url http://127.0.0.1:8080 # chat with an engine already up
-    ./easymoe.py serve MODEL.gguf                 # leave the server up
-    ./easymoe.py harnesses                        # what can talk to it
-    ./easymoe.py harness opencode MODEL.gguf      # ... and hand over
+    ./stratamoe_ui.py agent MODEL.gguf --dir ~/proj    # chat that can touch files
+    ./stratamoe_ui.py run  --url http://127.0.0.1:8080 # chat with an engine already up
+    ./stratamoe_ui.py serve MODEL.gguf                 # leave the server up
+    ./stratamoe_ui.py harnesses                        # what can talk to it
+    ./stratamoe_ui.py harness opencode MODEL.gguf      # ... and hand over
 """
 
 from __future__ import annotations
@@ -83,7 +83,7 @@ BANNER_FONT = {
 }
 
 
-def banner(word: str = "EASYMOE") -> str:
+def banner(word: str = "STRATAMOE") -> str:
     rows = [" ".join(BANNER_FONT[ch][r] for ch in word) for r in range(3)]
     return "\n".join(rows)
 
@@ -124,7 +124,7 @@ def disp_len(s: str) -> int:
 # A 20 GB model takes a minute or two to load, so the wait gets a scene rather
 # than one turning character: a field of twinkling stars with the elapsed time
 # underneath. The agent's own dead air (prefill, and a `run` tool) gets the
-# same scene through TaskArt below. $EASYMOE_ANIM picks it -- `stars` (the
+# same scene through TaskArt below. $STRATAMOE_ANIM picks it -- `stars` (the
 # default), or `none` to stay quiet.
 
 STAR_SEEDS = "·   .    ✧     ·  *    .   ⋆  "
@@ -156,7 +156,7 @@ class LoadingArt:
     STYLES = ("stars", "none")
 
     def __init__(self, label: str) -> None:
-        style = (os.environ.get("EASYMOE_ANIM") or "stars").strip().lower()
+        style = (os.environ.get("STRATAMOE_ANIM") or "stars").strip().lower()
         self.style = style if style in self.STYLES else "stars"
         self.label = label
         self.step = 0
@@ -591,11 +591,11 @@ def gpu_devices(binary: str) -> list[dict]:
 
 
 def llama_binary(explicit: str | None = None) -> str:
-    cand = explicit or os.environ.get("EASYMOE_SERVER") or "llama-server"
+    cand = explicit or os.environ.get("STRATAMOE_SERVER") or "llama-server"
     path = shutil.which(cand)
     if not path:
         raise SystemExit(
-            c("31", f"easymoe: cannot find {cand}.")
+            c("31", f"stratamoe: cannot find {cand}.")
             + "\n  Install llama.cpp, or pass --server /path/to/llama-server"
         )
     return path
@@ -768,7 +768,7 @@ def render_plan(plan: Plan | Remote) -> str:
             "  " + c("1", "attached") + "  " + plan.base
             + c("2", f"   {plan.model}"),
             "  " + c("2", f"window      {plan.ctx} tokens, as that engine reports it"),
-            "  " + c("2", "easymoe starts nothing here: Chat, /plan and the history"
+            "  " + c("2", "stratamoe starts nothing here: Chat, /plan and the history"
                           " are the same, the placement is the engine's"),
             "",
         ])
@@ -1030,19 +1030,19 @@ def tail(path: Path, n: int = 20) -> str:
 
 # ----------------------------------------------------------------- history
 #
-# Every chat keeps its turns under $XDG_DATA_HOME/easymoe/history, one JSON
+# Every chat keeps its turns under $XDG_DATA_HOME/stratamoe/history, one JSON
 # file per conversation, rewritten after each turn -- `/exit` is not the only
 # way a conversation ends, and the one you interrupted yesterday is exactly the
-# one you want to find again. easymoe's left-arrow panel reads these files, and
+# one you want to find again. stratamoe's left-arrow panel reads these files, and
 # `--resume` feeds one back into a new chat.
 
 def history_dir() -> Path:
-    override = os.environ.get("EASYMOE_HISTORY", "").strip()
+    override = os.environ.get("STRATAMOE_HISTORY", "").strip()
     if override:
         return Path(override).expanduser()
     base = os.environ.get("XDG_DATA_HOME", "").strip()
     root = Path(base).expanduser() if base else Path.home() / ".local" / "share"
-    return root / "easymoe" / "history"
+    return root / "stratamoe" / "history"
 
 
 HISTORY_KEEP = 200          # files: the oldest go first
@@ -1298,7 +1298,7 @@ def chat(server: Server, plan: Plan, prompt: str | None, temp: float,
 
 # ------------------------------------------------------------------- tools
 #
-# `easymoe agent` gives the model five tools and a room of its own. Every path
+# `stratamoe agent` gives the model five tools and a room of its own. Every path
 # goes through Sandbox, which refuses anything outside the directory the tool
 # was started in; writes and commands are confirmed first, because a 1.7-bit
 # quant at the wheel of a shell is not a thing to take on trust.
@@ -1531,7 +1531,7 @@ class Tools:
 # native function calling, and it works whatever chat template the GGUF ships.
 TOOL_OPEN = re.compile(r"<tool\s+([^>]*?)\s*/?>", re.S)
 TOOL_ATTR = re.compile(r"(\w+)\s*=\s*\"([^\"]*)\"")
-TOOL_PROMPT = """You are easymoe: a coding assistant running on a local model.
+TOOL_PROMPT = """You are stratamoe: a coding assistant running on a local model.
 You may inspect and change files under {root} by calling one tool at a time.
 
 Reply with exactly one tool tag and nothing else:
@@ -1724,7 +1724,7 @@ def agent_chat(server: Server, plan: Plan, prompt: str | None, temp: float,
 # config file we can keep next to the cache (no home directory needed); claude
 # and hermes read environment variables / their own yaml.
 
-ALIAS = "easymoe"
+ALIAS = "stratamoe"
 
 # Every harness the launchers know about. `kind` says how a start hands over:
 #
@@ -2012,10 +2012,10 @@ HARNESSES: dict[str, dict] = {
                 "OpenAI-compatible model in its workspace settings",
     },
     # anything else that reads OPENAI_BASE_URL: the command is yours, from
-    # $EASYMOE_HARNESS_CMD or --cmd ("aider --model easymoe" and so on)
+    # $STRATAMOE_HARNESS_CMD or --cmd ("aider --model stratamoe" and so on)
     "custom": {"label": "custom command", "kind": "cli", "command": [],
                "endpoint": "openai",
-               "how": "$EASYMOE_HARNESS_CMD or --cmd, endpoint in the environment"},
+               "how": "$STRATAMOE_HARNESS_CMD or --cmd, endpoint in the environment"},
 }
 
 
@@ -2041,7 +2041,7 @@ def harness_command(name: str, cmd: str | None = None) -> list[str]:
     spec = HARNESSES[name]
     if spec["command"]:
         return list(spec["command"])
-    text = (cmd or os.environ.get("EASYMOE_HARNESS_CMD") or "").strip()
+    text = (cmd or os.environ.get("STRATAMOE_HARNESS_CMD") or "").strip()
     try:
         return shlex.split(text) if text else []
     except ValueError:
@@ -2078,7 +2078,7 @@ class HarnessNeedsConfig(Exception):
 
 
 def state_dir() -> Path:
-    return Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "easymoe"
+    return Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "stratamoe"
 
 
 def endpoint_path() -> Path:
@@ -2179,7 +2179,7 @@ class RemoteInfo:
 
 
 class Remote:
-    """A server easymoe did not start, and the window it reports of itself."""
+    """A server stratamoe did not start, and the window it reports of itself."""
 
     def __init__(self, base: str, model: str, ctx: int) -> None:
         self.base = base
@@ -2211,10 +2211,10 @@ def attach(url: str) -> tuple[Server, Remote]:
         models = _get_json(base + "/v1/models").get("data") or []
     except (urlerror.URLError, OSError, ValueError, json.JSONDecodeError) as exc:
         raise SystemExit(
-            c("31", f"easymoe: nothing answering at {base}.")
+            c("31", f"stratamoe: nothing answering at {base}.")
             + f"\n  {exc}"
-            + "\n  start the engine first, then point easymoe at it:"
-            + "\n  easymoe run --url http://127.0.0.1:8080 --ask \"hello\""
+            + "\n  start the engine first, then point stratamoe at it:"
+            + "\n  stratamoe run --url http://127.0.0.1:8080 --ask \"hello\""
         ) from None
     model = clean_id(models[0].get("id")) if models else "local"
     ctx = 0
@@ -2240,7 +2240,7 @@ def attach(url: str) -> tuple[Server, Remote]:
 
 
 def _backup(path: Path) -> None:
-    copy = path.with_name(path.name + ".easymoe.bak")
+    copy = path.with_name(path.name + ".stratamoe.bak")
     if path.exists() and not copy.exists():
         copy.write_bytes(path.read_bytes())
 
@@ -2272,9 +2272,9 @@ def _merge_toml_provider(path: Path, base: str) -> None:
     if marker in text:
         return
     block = (f"{marker}\n"
-             f'name = "easymoe (llama-server)"\n'
+             f'name = "stratamoe (llama-server)"\n'
              f'base_url = "{base}"\n'
-             'env_key = "EASYMOE_API_KEY"\n'
+             'env_key = "STRATAMOE_API_KEY"\n'
              'wire_api = "responses"\n')
     path.parent.mkdir(parents=True, exist_ok=True)
     _backup(path)
@@ -2303,7 +2303,7 @@ def prepare_harness(name: str, base: str, model: str, ctx: int
             "model": f"{ALIAS}/{model}",
             "provider": {ALIAS: {
                 "npm": "@ai-sdk/openai-compatible",
-                "name": "llama-server (easymoe)",
+                "name": "llama-server (stratamoe)",
                 "options": {"baseURL": base, "apiKey": ALIAS},
                 "models": {model: {"name": f"{model} (local)",
                                    "limit": {"context": ctx, "output": 4096}}},
@@ -2314,7 +2314,7 @@ def prepare_harness(name: str, base: str, model: str, ctx: int
     elif name == "codex":
         home = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))
         _merge_toml_provider(home / "config.toml", base)
-        env["EASYMOE_API_KEY"] = ALIAS
+        env["STRATAMOE_API_KEY"] = ALIAS
         args = ["-c", f"model_provider={ALIAS}", "-c", f"model={model}"]
         notes.append(f"provider {ALIAS} in {home / 'config.toml'}")
     elif name == "pi":
@@ -2354,7 +2354,7 @@ def prepare_harness(name: str, base: str, model: str, ctx: int
         # there so a wrapper script does not have to parse our arguments
         env.update(OPENAI_BASE_URL=base, OPENAI_API_BASE=base,
                    OPENAI_API_KEY=ALIAS, OPENAI_MODEL=model,
-                   EASYMOE_BASE_URL=base, EASYMOE_MODEL=model)
+                   STRATAMOE_BASE_URL=base, STRATAMOE_MODEL=model)
         notes.append("OPENAI_BASE_URL + OPENAI_API_KEY + OPENAI_MODEL in the env")
     elif name == "hermes":
         path = Path(os.environ.get("HERMES_HOME", Path.home() / ".hermes")) / "config.yaml"
@@ -2444,17 +2444,17 @@ def bring_up(args, alias: str | None) -> tuple[Server, Plan | Remote]:
         return attach(url)
     if not getattr(args, "model", None):
         raise SystemExit(
-            c("31", "easymoe: no model given.")
-            + "\n  pass one:            easymoe run MODEL.gguf"
-            + "\n  or use a running one: easymoe run --url http://127.0.0.1:8080"
+            c("31", "stratamoe: no model given.")
+            + "\n  pass one:            stratamoe run MODEL.gguf"
+            + "\n  or use a running one: stratamoe run --url http://127.0.0.1:8080"
         )
     busy = running_endpoint(args.port)
     if busy:
         raise SystemExit(
-            c("31", f"easymoe: port {args.port} is already serving "
+            c("31", f"stratamoe: port {args.port} is already serving "
                      f"{busy.get('model')}.") +
             f"\n  use --port N for a second server, or attach to this one with"
-            f"\n  easymoe harness NAME (no model argument)"
+            f"\n  stratamoe harness NAME (no model argument)"
         )
     info = open_model(args.model)
     gpus = collect_gpus(args)
@@ -2513,7 +2513,7 @@ def cmd_serve(args) -> int:
     print(f"    anthropic   {base}" + c("2", "   /v1/messages"))
     print(f"    model       {args.alias}")
     print()
-    print("  " + c("2", "point a harness at it:") + "  easymoe harnesses")
+    print("  " + c("2", "point a harness at it:") + "  stratamoe harnesses")
     print("  " + c("2", "Ctrl-C stops the server"))
     print()
     try:
@@ -2554,8 +2554,8 @@ def cmd_harnesses(args) -> int:
                   f"{spec['endpoint']:<12}{installed}")
             print("      " + c("2", spec["how"]))
         print()
-    print("  " + c("2", "easymoe harness NAME MODEL.gguf    start the server, hand over"))
-    print("  " + c("2", "easymoe serve MODEL.gguf           leave it up for anything else"))
+    print("  " + c("2", "stratamoe harness NAME MODEL.gguf    start the server, hand over"))
+    print("  " + c("2", "stratamoe serve MODEL.gguf           leave it up for anything else"))
     print()
     return 0
 
@@ -2563,7 +2563,7 @@ def cmd_harnesses(args) -> int:
 def cmd_harness(args) -> int:
     name = args.name
     if name not in HARNESSES:
-        print(c("31", f"easymoe: unknown harness {name!r}"), file=sys.stderr)
+        print(c("31", f"stratamoe: unknown harness {name!r}"), file=sys.stderr)
         print("  known: " + ", ".join(HARNESSES), file=sys.stderr)
         return 2
     command = harness_command(name, args.command)
@@ -2577,14 +2577,14 @@ def cmd_harness(args) -> int:
         print(harness_pointer(name, base, model, ctx))
         return 0
     if not command:
-        print(c("31", "easymoe: the custom harness has no command."), file=sys.stderr)
-        print("  easymoe harness custom MODEL.gguf --cmd \"aider\""
-              "   (or set $EASYMOE_HARNESS_CMD)", file=sys.stderr)
+        print(c("31", "stratamoe: the custom harness has no command."), file=sys.stderr)
+        print("  stratamoe harness custom MODEL.gguf --cmd \"aider\""
+              "   (or set $STRATAMOE_HARNESS_CMD)", file=sys.stderr)
         return 2
     binary = shutil.which(command[0])
     if not binary:
-        print(c("31", f"easymoe: {command[0]} is not on PATH."), file=sys.stderr)
-        print("  easymoe harnesses lists what is installed.", file=sys.stderr)
+        print(c("31", f"stratamoe: {command[0]} is not on PATH."), file=sys.stderr)
+        print("  stratamoe harnesses lists what is installed.", file=sys.stderr)
         return 127
 
     live = running_endpoint(args.port)
@@ -2599,8 +2599,8 @@ def cmd_harness(args) -> int:
         server, plan = bring_up(args, args.alias)
         owned, base, model, ctx = server, f"http://127.0.0.1:{args.port}/v1", args.alias, plan.ctx
     else:
-        print(c("31", "easymoe: no server on this port."), file=sys.stderr)
-        print("  pass a model: easymoe harness %s MODEL.gguf" % name, file=sys.stderr)
+        print(c("31", "stratamoe: no server on this port."), file=sys.stderr)
+        print("  pass a model: stratamoe harness %s MODEL.gguf" % name, file=sys.stderr)
         return 2
 
     try:
@@ -2629,7 +2629,7 @@ def cmd_agent(args) -> int:
     try:
         box = Sandbox(args.dir)
     except ToolError as exc:
-        print(c("31", f"easymoe: {exc}"), file=sys.stderr)
+        print(c("31", f"stratamoe: {exc}"), file=sys.stderr)
         return 2
     server, plan = bring_up(args, ALIAS)
     try:
@@ -2694,11 +2694,11 @@ def cmd_doctor(args) -> int:
 def open_model(path_str: str) -> ModelInfo:
     path = Path(path_str).expanduser()
     if not path.is_file():
-        raise SystemExit(c("31", f"easymoe: no such model: {path}"))
+        raise SystemExit(c("31", f"stratamoe: no such model: {path}"))
     try:
         return ModelInfo(path)
     except GGUFError as exc:
-        raise SystemExit(c("31", f"easymoe: {path.name}: {exc}"))
+        raise SystemExit(c("31", f"stratamoe: {path.name}: {exc}"))
 
 
 def default_ctx(info: ModelInfo, ram_free: float) -> int:
@@ -2745,12 +2745,12 @@ def add_placement(ap: argparse.ArgumentParser) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
-        prog="easymoe",
+        prog="stratamoe",
         description="placement planner + terminal chat for big MoE GGUFs on llama.cpp",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
     )
-    ap.add_argument("--server", help="path to llama-server (default: $EASYMOE_SERVER or PATH)")
+    ap.add_argument("--server", help="path to llama-server (default: $STRATAMOE_SERVER or PATH)")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p_art = sub.add_parser("art", help="print the banner")
@@ -2840,7 +2840,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def split_passthrough(argv: list[str]) -> tuple[list[str], list[str]]:
-    """`easymoe harness NAME [flags] [MODEL] -- <agent flags>`: whatever follows
+    """`stratamoe harness NAME [flags] [MODEL] -- <agent flags>`: whatever follows
     the literal -- belongs to the agent. Cutting it here, rather than with a
     REMAINDER positional, is what lets our own flags sit on either side of the
     model -- a REMAINDER swallows them as soon as the model is not first."""

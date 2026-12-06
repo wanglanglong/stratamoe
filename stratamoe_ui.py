@@ -1,35 +1,35 @@
 #!/usr/bin/env python3
 """
-easymoe -- a menu in front of the engine.
+stratamoe -- a menu in front of the engine.
 
-Type `easymoe`, pick a model, poke the settings, press enter. The placement
+Type `stratamoe`, pick a model, poke the settings, press enter. The placement
 summary under the settings updates as you change context and cache, and the
-launch is an ordinary `easymoe run` with the matching flags -- so everything
+launch is an ordinary `stratamoe run` with the matching flags -- so everything
 the planner does (split GGUFs, the hot-expert cache, DirectIO) still applies.
-Every flag `easymoe` takes has a row here, so the menu is the whole tool, not a
+Every flag `stratamoe` takes has a row here, so the menu is the whole tool, not a
 shortcut into part of it. The `session` row picks what starts: `chat`, `files`
-(`easymoe agent`, with ls/read/grep/write/run confined to `work dir`), `serve`
+(`stratamoe agent`, with ls/read/grep/write/run confined to `work dir`), `serve`
 (the API left up on the chosen port for anything that speaks OpenAI or
-Anthropic) or `harness` (`easymoe harness`, which starts the server and hands
+Anthropic) or `harness` (`stratamoe harness`, which starts the server and hands
 the terminal over). `harness` cycles through `none` (serve and stop there),
-every agent easymoe knows -- opencode, claude, codex, hermes, pi -- whether or
+every agent stratamoe knows -- opencode, claude, codex, hermes, pi -- whether or
 not it is installed yet, and `custom`, which runs whatever is in `harness cmd`
-here or in `$EASYMOE_HARNESS_CMD`. `max steps` and `approvals` are the agent's
+here or in `$STRATAMOE_HARNESS_CMD`. `max steps` and `approvals` are the agent's
 `--max-steps` and `--yolo`, `work dir` its `--dir`, `model id` the served
 `--alias`, and `server` a `--server` override for llama-server.
 
 Press `e` on a text row to type a new value, `x` for the placement overrides
 (`-ngl`, `--n-cpu-moe`, DirectIO: their own screen, with `auto` as the
 default so the planner decides), `a` to ask one question and quit,
-`p` to print the plan, `d` for `easymoe doctor` and `h` for `easymoe harnesses`.
+`p` to print the plan, `d` for `stratamoe doctor` and `h` for `stratamoe harnesses`.
 Left arrow on the model list opens the chat history: every conversation
-`easymoe run` or `easymoe agent` has had is kept under
-`~/.local/share/easymoe/history`, newest first, with who said what and `r` to
-carry one on (`easymoe run --resume`).
+`stratamoe run` or `stratamoe agent` has had is kept under
+`~/.local/share/stratamoe/history`, newest first, with who said what and `r` to
+carry one on (`stratamoe run --resume`).
 
-    easymoe            interactive menu
-    easymoe --list     print the models it would offer, then exit
-    easymoe run MODEL.gguf    everything else is the engine, passed through
+    stratamoe            interactive menu
+    stratamoe --list     print the models it would offer, then exit
+    stratamoe run MODEL.gguf    everything else is the engine, passed through
 """
 
 from __future__ import annotations
@@ -58,9 +58,9 @@ else:
     HAS_RAW_TTY = True
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import easymoe_core as me  # noqa: E402  (same directory, single-file tool)
+import stratamoe_core as me  # noqa: E402  (same directory, single-file tool)
 
-CONFIG_PATH = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "easymoe" / "config.json"
+CONFIG_PATH = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "stratamoe" / "config.json"
 
 FONT = {
     "E": ["█▀▀▀", "█▀▀▀", "▀▀▀▀"],
@@ -92,11 +92,11 @@ PART_TAIL = re.compile(r"-\d{5}-of-\d{5}$")
 
 def build_command(cfg: dict, model_path: Path, ask: str | None = None,
                   resume: str | None = None) -> list[str]:
-    """The `easymoe` argv a settings dict describes: one row, one flag.
+    """The `stratamoe` argv a settings dict describes: one row, one flag.
 
     Shared by the menu and the no-terminal fallback, so both launch exactly
     what the screen says. `work dir` and `model id` fall back to the values
-    easymoe itself would have used when the row is blank. `resume` is a kept
+    stratamoe itself would have used when the row is blank. `resume` is a kept
     conversation's file, for when the history picked the chat.
     """
     session = str(cfg.get("session") or "chat")
@@ -117,7 +117,7 @@ def build_command(cfg: dict, model_path: Path, ask: str | None = None,
     cpu_moe = int(cfg.get("cpu_moe", -1))
     dio = str(cfg.get("dio") or "auto")
     tool = str(Path(__file__).resolve())
-    # --server belongs to easymoe itself, ahead of the subcommand
+    # --server belongs to stratamoe itself, ahead of the subcommand
     head = [sys.executable, tool] + (["--server", server] if server else [])
     common = ["--ctx", str(ctx), "--cache-mib", str(cache), "--port", str(port)]
     # the placement overrides, only when the placement screen set them
@@ -185,7 +185,7 @@ def display_name(entry: dict) -> str:
 
 
 def splash() -> str:
-    word = "EASY MOE"
+    word = "STRATA MOE"
     return "\n".join(" ".join(FONT[ch][row] for ch in word) for row in range(3))
 
 
@@ -217,7 +217,7 @@ def fit(text: str, width: int) -> str:
 
 def model_dirs() -> list[Path]:
     dirs = [Path.home() / "models"]
-    extra = os.environ.get("EASYMOE_MODELS", "")
+    extra = os.environ.get("STRATAMOE_MODELS", "")
     for piece in extra.split(os.pathsep):
         if piece.strip():
             dirs.append(Path(piece.strip()).expanduser())
@@ -375,7 +375,7 @@ class UI:
         self.session = str(cfg.get("session", "chat"))
         if self.session not in SESSION_CHOICES:
             self.session = "chat"
-        # every harness easymoe knows is offered, installed or not (the note
+        # every harness stratamoe knows is offered, installed or not (the note
         # says which), bookended by "none" and the custom command
         self.harnesses = [NONE_HARNESS] + list(me.HARNESSES)
         self.harness = str(cfg.get("harness") or NONE_HARNESS)
@@ -414,7 +414,7 @@ class UI:
             for line in splash().splitlines():
                 out.append("  " + me.c("36", line))
         else:
-            out.append("  " + me.c("36", fit("EASY MOE", min(30, cols - 2))))
+            out.append("  " + me.c("36", fit("STRATA MOE", min(30, cols - 2))))
         out.append("  " + me.c("2", fit(title, max(20, cols - 2))))
         out.append("")
         return out
@@ -465,7 +465,7 @@ class UI:
         return out
 
     def rows(self) -> list[tuple[str, str, str, str]]:
-        """(name, value, note, kind) for every knob easymoe has.
+        """(name, value, note, kind) for every knob stratamoe has.
 
         `kind` says how the row is driven: choice/number cycle with ←→, bool
         toggles, text is typed with `e`.
@@ -503,7 +503,7 @@ class UI:
             ("session", self.session, SESSION_HELP[self.session], "choice"),
             ("harness", self.harness, self.harness_note(), "choice"),
             ("harness cmd", self.harness_cmd or "not set",
-             "from $EASYMOE_HARNESS_CMD", "text"),
+             "from $STRATAMOE_HARNESS_CMD", "text"),
             ("port", str(self.port), "127.0.0.1", "number"),
             ("model id", self.alias or me.ALIAS, "id served over the API", "text"),
             ("server", self.server or "from PATH", server_note, "text"),
@@ -520,7 +520,7 @@ class UI:
         if self.harness == NONE_HARNESS:
             return "just leave the API up"
         if self.harness == "custom":
-            text = (self.harness_cmd or os.environ.get("EASYMOE_HARNESS_CMD") or "").strip()
+            text = (self.harness_cmd or os.environ.get("STRATAMOE_HARNESS_CMD") or "").strip()
             return f"runs {text}" if text else "needs harness_cmd"
         command = (me.HARNESSES.get(self.harness) or {}).get("command") or []
         if command and not shutil.which(command[0]):
@@ -722,7 +722,7 @@ class UI:
                                           max(20, cols - 2))))
         if not self.chats:
             body: list[str] = []
-            out.append("  " + me.c("2", fit("nothing kept yet: every chat easymoe starts",
+            out.append("  " + me.c("2", fit("nothing kept yet: every chat stratamoe starts",
                                             max(20, cols - 2))))
             out.append("  " + me.c("2", fit("is listed here afterwards", max(20, cols - 2))))
         else:
@@ -867,7 +867,7 @@ class UI:
                    "model id": self.alias, "server": self.server}[name]
         hint = {"work dir": "the only directory ls/read/grep/write/run may touch",
                 "harness cmd": "what the custom harness runs",
-                "model id": "blank serves as easymoe",
+                "model id": "blank serves as stratamoe",
                 "server": "blank looks on PATH"}[name]
         text = self.prompt(f"{name} · {hint}", current)
         if text is None:
@@ -922,7 +922,7 @@ class UI:
         self.screen = "models"
 
     def show(self, args: list[str]) -> None:
-        """Run a read-only easymoe subcommand and hold the screen until a key."""
+        """Run a read-only stratamoe subcommand and hold the screen until a key."""
         self.term.leave()
         try:
             subprocess.run(self.tool_argv(*args))
@@ -1092,7 +1092,7 @@ MENU_ARGV = {"--help", "-h", "--list"}
 def main(argv: list[str]) -> int:
     # everything else -- run, agent, serve, plan, doctor, art, harness,
     # harnesses, and the global --server -- belongs to the engine, so the
-    # product is one command: `easymoe run MODEL.gguf` starts a chat
+    # product is one command: `stratamoe run MODEL.gguf` starts a chat
     if argv and argv[0] not in MENU_ARGV:
         return me.main(argv)
     if "--help" in argv or "-h" in argv:
@@ -1118,8 +1118,8 @@ def main(argv: list[str]) -> int:
         return 0
     if not models:
         dirs = ", ".join(str(d) for d in model_dirs()) or "~/models"
-        print(f"easymoe: no .gguf files under {dirs}", file=sys.stderr)
-        print("  put a model there, or set EASYMOE_MODELS=/path/to/models", file=sys.stderr)
+        print(f"stratamoe: no .gguf files under {dirs}", file=sys.stderr)
+        print("  put a model there, or set STRATAMOE_MODELS=/path/to/models", file=sys.stderr)
         return 1
     cfg = load_config()
     if not interactive:

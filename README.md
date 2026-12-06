@@ -1,8 +1,8 @@
 # stratamoe
 
 A menu in front of the
-engine: every installed mixture-of-experts model on one screen, its settings a
-key away, and a reply ceiling that is not pi's 16k default.
+strata engine: every installed mixture-of-experts model on one screen, its
+settings a key away, and a reply ceiling that is not pi's 16k default.
 
 ```
   █▀▀▀ █▀▀▀█ █▀▀█  █▀▀█ █▀▀▀█ █▀▀█     █▀▄▀█ █▀▀█ █▀▀▀
@@ -28,22 +28,18 @@ entry of `~/.pi/agent/models.json` before pi starts, and hands it to the chat as
 
 ## Install
 
-A package pins the launcher to one GPU vendor and one backend. On Linux that
-backend is the engine:
+One engine, `strata-poly`, built by the engine's own setup for one GPU family at
+a time. A package pins which of those builds the menu drives:
 
-| package | card | engine |
+| package | card | engine build |
 |---|---|---|
 | `stratamoe-amd-rocm` | AMD | `strata-poly`, ROCm/HIP |
-| `stratamoe-amd-vulkan` | AMD | llama.cpp, Vulkan |
-| `stratamoe-intel-vulkan` | Intel | llama.cpp, Vulkan |
 | `stratamoe-intel-sycl` | Intel | `strata-poly`, Level Zero |
-| `stratamoe-nvidia-vulkan` | NVIDIA | llama.cpp, Vulkan |
 | `stratamoe-nvidia-cuda` | NVIDIA | `strata-poly`, CUDA |
 
 ```sh
-python3 packaging/build.py                 # dist/: .deb + .tar.gz per Linux variant,
-                                           # .zip per Windows variant, one macOS archive
-sudo dpkg -i dist/stratamoe-amd-rocm_0.2.0_all.deb
+python3 packaging/build.py                 # dist/: .deb + .tar.gz per variant
+sudo dpkg -i dist/stratamoe-amd-rocm_0.3.0_all.deb
 # or, anywhere else:
 ./install.sh                               # PREFIX=~/.local ./install.sh
 ```
@@ -54,30 +50,14 @@ that is the whole setup. `PREFIX=~/.local` keeps that folder yours; after a
 `~/.local/share/stratamoe/models` instead, made on the first run with the same
 `PUT-MODELS-HERE.txt` in it.
 
-On Windows each variant is a `.zip`: unzip it, put the `.gguf` in
-`lib\stratamoe\models`, and run `stratamoe.cmd` -- or
-`powershell -ExecutionPolicy Bypass -File install.ps1` to put it on your PATH.
-The same six names exist there, and each one really is that backend: the zips
-pin the **llama.cpp** build for it — `win-cuda`, `win-rocm` (`win-hip-radeon` on
-older releases), `win-sycl`, `win-vulkan` — so a native `llama-server.exe`
-starts. The engine cannot come along: `strata-poly` is built for a
-POSIX install (`venv/bin/python`, `env-amd.sh`, the `render` group for
-`/dev/kfd`), so the zips drive llama.cpp instead of half-starting an engine that
-would not run. Windows has no `termios` either, so there is no raw-mode menu —
-the flags are the whole tool (`--list`, `--harnesses`, `--dry-run`, `--session
-serve --model NAME`, `--set KEY=VALUE`).
-
-macOS is a single archive, `stratamoe-0.2.1-macos.tar.gz`: unpack it and run
-`./install.sh`. There is no vendor split there, because macOS has no ROCm, no
-CUDA and no Level Zero to split over — llama.cpp reaches the Apple GPU through
-Metal, so the package pins `metal` and starts llama.cpp's Metal `llama-server`,
-on Apple Silicon and Intel Macs alike. The menu works exactly as it does on
-Linux: same raw-mode terminal, `python3` from the Xcode command line tools or
-Homebrew.
-
-Building them is in [`packaging/README.md`](packaging/README.md); what each
-variant needs is in [`packaging/variants.json`](packaging/variants.json) and in
-the `BACKEND.md` inside the package.
+The engine is separate and is the only engine: an engine install at
+`$STRATA_HOME` (default `~/strata`) built for the same backend. `stratamoe`
+never ships, substitutes or downloads one, and without that install it says so
+and stops. `--attach http://127.0.0.1:8080` still talks to an engine someone
+else started. Building the packages is in
+[`packaging/README.md`](packaging/README.md); what each variant needs is in
+[`packaging/variants.json`](packaging/variants.json) and in the `BACKEND.md`
+inside the package.
 
 From a checkout, without packaging:
 
@@ -87,10 +67,7 @@ From a checkout, without packaging:
 ```
 
 Either way it needs `python3` (3.9 or newer) and nothing else: the launcher, the
-menu and the chat are three files, standard library only. The engine is
-separate -- an engine install (`$STRATA_HOME`, default `~/strata`)
-for the `rocm`/`cuda`/`sycl` backends, a Vulkan `llama-server` on `PATH` for
-the `vulkan` ones.
+menu and the chat are three files, standard library only.
 
 ## Uninstall
 
@@ -110,8 +87,6 @@ them again -- including the ones in a system-wide install's
 is dpkg's, so the honest command there is
 `sudo apt remove stratamoe-nvidia-cuda` -- and `stratamoe-uninstall -y` run as
 root does exactly that, rescuing any `.gguf` you had put in `/usr/lib` first.
-On Windows, `powershell -ExecutionPolicy Bypass -File uninstall.ps1` takes the
-folder off `PATH` and removes it, with `-Models` and `-Purge` as above.
 
 The engine install is a separate product with its own installer, and is never
 touched by any of this.
@@ -162,8 +137,7 @@ the chat* only reserves what the conversation has reached.
 
 Every `terminal/strata-*.json` the engine's setup wrote, plus every GGUF in the
 install's own `models/` folder -- the one beside `stratamoe.py`, so
-`/usr/local/lib/stratamoe/models` after `install.sh`, and
-`lib\stratamoe\models` in the Windows zip (plus `$STRATAMOE_MODELS`,
+`/usr/local/lib/stratamoe/models` after `install.sh` (plus `$STRATAMOE_MODELS`,
 `:`-separated, for a folder somewhere else), a split set counted once, biggest
 first. That folder is the whole setup: drop a `.gguf` in, run `stratamoe`, pick
 it. `models/` is created at startup if it is missing, and `stratamoe --list`
@@ -180,19 +154,16 @@ card was measured with (the KV format, `--kv-whole`). The expert profile is left
 out on purpose -- it is a list of which experts *that* quant used -- and the
 tokenizer is lent from the installed model, which is right for another quant of
 the same weights and wrong for another family; the card says which of the two
-happened. With the `vulkan` backend none of that is needed: llama.cpp reads the
-file's own vocabulary and easymoe plans the placement.
+happened.
 
 ## Backends
 
-`--backend hip|cuda|sycl|vulkan|auto` (or `$STRATAMOE_BACKEND`) picks the engine;
-a package's `backend.json` supplies the default, and `auto` takes whatever the
-model's engine config was built for. The `hip`, `cuda` and `sycl` backends
-start `serve/server.py` with the engine's environment (`env-amd.sh`, the
-`render` group for `/dev/kfd`, `STRATA_HOME`). The `vulkan` backend runs
-`easymoe serve` on the same port instead, which plans `-ngl`, the experts left
-in RAM and DirectIO, and keeps llama-server up: the sessions, `--attach` and the
-OpenAI endpoint are identical.
+`--backend hip|cuda|sycl|auto` (or `$STRATAMOE_BACKEND`) picks which build of the
+engine a start drives; a package's `backend.json` supplies the default, and
+`auto` takes whatever the model's engine config was built for. Every one of them
+starts `serve/server.py` with the engine's environment (`env-amd.sh`, the
+`render` group for `/dev/kfd`, `STRATA_HOME`). There is no second engine behind
+this menu: no Vulkan, no llama.cpp, no Metal.
 
 ## Harnesses
 
@@ -242,9 +213,11 @@ family, greedy, 96-128 token replies (the noise floor on this box is ±2 tok/s):
 | UD-IQ2_XS, 22.8 GiB | llama.cpp, hot cache 800-2048 MiB | 3.2 - 3.8 tok/s |
 | UD-IQ1_S, 19.8 GiB | llama.cpp, hot cache 899 MiB, no DirectIO | 4.7 tok/s |
 
-That difference is the reason `stratamoe` exists: the strata engine streams
-the experts itself instead of leaving that to mmap, and the launcher keeps every
-one of its flags instead of re-planning them.
+That difference is the reason `stratamoe` exists, and the reason it drives one
+engine: the strata engine streams the experts itself instead of leaving that to
+mmap, and the launcher keeps every one of its flags instead of re-planning them.
+The llama.cpp rows are the 0.2.x packages, kept here as the measurement they
+are; 0.3.0 and later ship the engine only.
 
 ## What it will not do
 

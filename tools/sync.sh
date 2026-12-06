@@ -1,5 +1,5 @@
 #!/bin/sh
-# Copy the launcher -- and the easymoe chat it is built on -- from the dev
+# Copy the launcher -- and the menu and chat it is built on -- from the dev
 # tree into this repo, so the published copy never drifts from the working one.
 #
 #     tools/sync.sh                 # from $HOME/moe-edge
@@ -7,7 +7,7 @@
 set -e
 dev=${1:-$HOME/moe-edge}
 cd "$(dirname "$0")/.."
-for name in stratamoe.py easymoe.py easymoe_core.py; do
+for name in stratamoe.py stratamoe_ui.py stratamoe_core.py; do
     if [ ! -f "$dev/$name" ]; then
         echo "no $name in $dev" >&2
         exit 1
