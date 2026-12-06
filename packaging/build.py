@@ -111,10 +111,12 @@ if [ "$backend" = hip ]; then
 	export STRATA_EXPERIMENTAL_GFX1012
 fi
 # setup installs the engine and a model, and leaves starting it to stratamoe.
+# Its own flags pass through, so a model that fits this machine can be named
+# here (`--family tiel`, `--model UD-IQ3_XXS`, ...).
 if [ -n "$backend" ]; then
-	./setup.sh --backend "$backend" --yes --no-start
+	./setup.sh --backend "$backend" --yes --no-start "$@"
 else
-	./setup.sh --yes --no-start
+	./setup.sh --yes --no-start "$@"
 fi
 
 echo
@@ -133,13 +135,15 @@ INSTALL = """#!/bin/sh
 #     ./install.sh                          # /usr/local
 #     PREFIX=$HOME/.local ./install.sh      # no sudo
 #     STRATA_HOME=/opt/strata ./install.sh  # engine somewhere else
+#     ./install.sh --family tiel            # ...and any setup.sh flag, like a
+#                                           # model that fits less RAM
 #     STRATAMOE_SKIP_ENGINE=1 ./install.sh  # stratamoe only
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here"
 prefix=${PREFIX:-/usr/local}
 engine_only=0
-[ "${1:-}" = "--engine-only" ] && engine_only=1
+[ "${1:-}" = "--engine-only" ] && { engine_only=1; shift; }
 
 if [ "$engine_only" = 0 ]; then
 	install -d "$prefix/bin" "$prefix/lib" "$prefix/share"
@@ -155,7 +159,7 @@ if [ "$engine_only" = 0 ]; then
 	# sudo makes the prefix root's, but the engine lives in the user's home and
 	# has to stay theirs: hand that half to the user who ran it, with their HOME.
 	if [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ]; then
-		exec sudo -u "$SUDO_USER" -H env "STRATA_HOME=${STRATA_HOME:-}" sh "$here/install.sh" --engine-only
+		exec sudo -u "$SUDO_USER" -H env "STRATA_HOME=${STRATA_HOME:-}" sh "$here/install.sh" --engine-only "$@"
 	fi
 fi
 """ + ENGINE_INSTALL.replace("@BACKEND_JSON@",
@@ -430,12 +434,13 @@ MAC_INSTALL = """#!/bin/sh
 #
 #     ./install.sh                         # /usr/local
 #     PREFIX=$HOME/.local ./install.sh
+#     ./install.sh --family tiel           # ...and any setup.sh flag
 #     STRATAMOE_SKIP_ENGINE=1 ./install.sh
 set -e
 prefix=${PREFIX:-/usr/local}
 here=$(cd "$(dirname "$0")" && pwd)
 engine_only=0
-[ "${1:-}" = "--engine-only" ] && engine_only=1
+[ "${1:-}" = "--engine-only" ] && { engine_only=1; shift; }
 
 if [ "$engine_only" = 0 ]; then
 	install -d "$prefix/bin" "$prefix/lib/stratamoe" "$prefix/share/stratamoe"
@@ -460,7 +465,7 @@ SHIM
 	# sudo makes the prefix root's, but the engine lives in the user's home and
 	# has to stay theirs: hand that half to the user who ran it, with their HOME.
 	if [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ]; then
-		exec sudo -u "$SUDO_USER" -H env "STRATA_HOME=${STRATA_HOME:-}" sh "$here/install.sh" --engine-only
+		exec sudo -u "$SUDO_USER" -H env "STRATA_HOME=${STRATA_HOME:-}" sh "$here/install.sh" --engine-only "$@"
 	fi
 fi
 """ + ENGINE_INSTALL.replace("@BACKEND_JSON@", "share/stratamoe/backend.json")

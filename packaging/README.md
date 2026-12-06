@@ -36,8 +36,10 @@ find one.
 The Linux `.tar.gz` and macOS `install.sh` make that engine install when there
 is none: they clone PolyStrata into `$STRATA_HOME` and run its `setup.sh` with
 the variant's backend, which compiles it for the card and installs a model.
-`STRATAMOE_SKIP_ENGINE=1` keeps them to the launcher. A `.deb` never touches
-the engine, and the Windows zips leave it to `START-HERE.bat`.
+`STRATAMOE_SKIP_ENGINE=1` keeps them to the launcher, and any other argument is
+passed to `setup.sh` (`./install.sh --family tiel` picks the model setup
+installs, which matters on a machine below its default model's RAM). A `.deb`
+never touches the engine, and the Windows zips leave it to `START-HERE.bat`.
 
 ## Windows and macOS
 
