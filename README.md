@@ -60,6 +60,34 @@ macOS is a single archive, `stratamoe-0.4.0-macos.tar.gz`: unpack it and run
 running macOS 15 or newer; Intel Macs cannot run it. The menu is a raw-mode
 terminal, so it works there exactly as it does on Linux.
 
+### A Mac that says the tokenizer is missing
+
+A model is the `.gguf` plus the tokenizer the server reads out of its pack
+(`<data>/packs/<model>/tokenizer/`, with `vocab.json` in it). PolyStrata's setup
+extracts that from the GGUF as its own step, and the Metal path writes the run
+config before that step has necessarily run, so a start can stop with
+
+```
+<model> cannot be loaded: its tokenizer is missing (<path>)
+```
+
+which you see as the engine exiting while loading. 0.5.1 builds it on the spot:
+`stratamoe` runs the engine's own `terminal/tools/strata_tokenizer.py` against
+the model file with the engine's venv python, writes the result into the pack
+the config names, and starts from there -- offline, nothing downloaded. When
+that build fails it prints the tool's reason and the command to run by hand,
+which is also the fix on an older copy:
+
+```sh
+~/strata/terminal/.venv/bin/python ~/strata/terminal/tools/strata_tokenizer.py \
+  --gguf ~/PolyStrata-data/models/<tag>/<file>.gguf \
+  --out  ~/PolyStrata-data/packs/<tag>
+```
+
+`stratamoe` prints the paths it used, and the same paths are in
+`~/strata/terminal/strata-*.json` under `tokenizer`. A GGUF dropped in `models/`
+with no installed model to lend a tokenizer gets one built beside the file.
+
 Then drop the `.gguf` in the install's `models/` folder and run `stratamoe`:
 that is the whole setup. `PREFIX=~/.local` keeps that folder yours; after a
 `dpkg -i` the install belongs to root, so the folder is
