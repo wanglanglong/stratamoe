@@ -29,7 +29,7 @@ server's idle-unload, lazy load, API monitor, strict model and offline switches.
 `x` opens the engine screen: the knobs the engine's tuning lives in (KV format,
 whole-window KV, the speculative window and its lookup, expert swaps, the VRAM
 reserve, RAM for the experts, the prompt batch and the prompt cache). Every row
-is a real flag of `strata-poly` or of `serve/server.py`; the flags a start would
+is a real flag of the engine or of `serve/server.py`; the flags a start would
 use are printed above the hint line, `p` prints the whole argv, `d` is the
 doctor (what is installed, what is answering, where the log is) and `a` asks one
 question and quit.
@@ -93,7 +93,7 @@ ROOT = engine_root()
 TERMINAL = ROOT / "terminal"
 SERVER = TERMINAL / "serve" / "server.py"
 ENV_SH = ROOT / "env-amd.sh"
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 VENV_PY = TERMINAL / ".venv" / "bin" / "python"
 # The folder this copy was installed into. `models/` below it is where a GGUF
 # goes, so setting up is: unpack, drop the file in, run stratamoe.
@@ -110,17 +110,17 @@ USER_MODELS = STATE / "models"
 MODELS = INSTALL / "models" if os.access(INSTALL, os.W_OK) else USER_MODELS
 MODELS_NOTE = "PUT-MODELS-HERE.txt"
 
-# Which engine build a start drives. There is exactly one engine -- `strata-poly`
-# -- and the engine's setup compiles it for one GPU family at a time: AMD's
-# ROCm/HIP wheels, NVIDIA's CUDA, Intel's Level Zero (SYCL). A backend names that
-# build and nothing else; the launcher never substitutes a second engine.
+# Which engine build a start drives. There is exactly one engine, and the
+# engine's setup compiles it for one GPU family at a time: AMD's ROCm/HIP wheels,
+# NVIDIA's CUDA, Intel's Level Zero (SYCL). A backend names that build and nothing
+# else; the launcher never substitutes a second engine.
 BACKENDS = {
-    "auto": {"label": "", "engine": "strata-poly", "env": {}},
-    "hip": {"label": "AMD ROCm (HIP)", "engine": "strata-poly",
+    "auto": {"label": "", "env": {}},
+    "hip": {"label": "AMD ROCm (HIP)",
             # the engine's setup asks for this opt-in on gfx101X; harmless elsewhere
             "env": {"STRATA_EXPERIMENTAL_GFX1012": "1"}},
-    "cuda": {"label": "NVIDIA CUDA", "engine": "strata-poly", "env": {}},
-    "sycl": {"label": "Intel Arc (Level Zero)", "engine": "strata-poly", "env": {}},
+    "cuda": {"label": "NVIDIA CUDA", "env": {}},
+    "sycl": {"label": "Intel Arc (Level Zero)", "env": {}},
 }
 BACKEND_FILE = Path("/usr/share/stratamoe/backend.json")
 _ACTIVE_BACKEND = "auto"

@@ -83,7 +83,6 @@ def backend_file(variant: dict) -> str:
         "version": TABLE["version"],
         "vendor": variant["vendor"],
         "backend": variant["backend"],
-        "engine": variant["engine"],
         "label": variant["label"],
         "env": variant.get("env") or {},
         "requires": variant.get("requires") or [],
@@ -97,7 +96,8 @@ def doc(variant: dict) -> str:
         f"{variant['label']}\n\n"
         f"{variant['blurb']}\n\n"
         f"This package pins the launcher to `{variant['backend']}` "
-        f"({variant['engine']}); `stratamoe --backend auto` or "
+        f"and runs the strata engine on this vendor's hardware; "
+        f"`stratamoe --backend auto` or "
         f"`STRATAMOE_BACKEND=<name>` changes it for one run.\n\n"
         f"## What it needs\n\n{needs}\n\n"
         f"The full manual is the project README; `stratamoe doctor` in the menu\n"
@@ -154,10 +154,10 @@ def control(variant: dict, installed_kb: int) -> str:
         f"Description: stratamoe, a launcher for local MoE models ({variant['label']})",
         " A menu in front of the strata engine: every installed model, its",
         f" settings, and the reply ceiling pi caps at 16k. This package is the",
-        f" {variant['backend']} build ({variant['engine']}).",
+                f" {variant['backend']} build of the strata engine.", 
         " .",
-        " It needs an engine install, or a Vulkan llama-server",
-        " for the Vulkan variants; `stratamoe doctor` says what is missing.",
+        " It needs an engine install built for the same backend;",
+        " `stratamoe doctor` says what is missing.",
     ]
     return "\n".join(lines) + "\n"
 

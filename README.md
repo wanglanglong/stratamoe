@@ -28,18 +28,18 @@ entry of `~/.pi/agent/models.json` before pi starts, and hands it to the chat as
 
 ## Install
 
-One engine, `strata-poly`, built by the engine's own setup for one GPU family at
-a time. A package pins which of those builds the menu drives:
+One engine, built by the engine's own setup for one GPU family at a time. A
+package pins which of those builds the menu drives:
 
-| package | card | engine build |
+| package | card | backend |
 |---|---|---|
-| `stratamoe-amd-rocm` | AMD | `strata-poly`, ROCm/HIP |
-| `stratamoe-intel-sycl` | Intel | `strata-poly`, Level Zero |
-| `stratamoe-nvidia-cuda` | NVIDIA | `strata-poly`, CUDA |
+| `stratamoe-amd-rocm` | AMD | ROCm/HIP |
+| `stratamoe-intel-sycl` | Intel | Level Zero |
+| `stratamoe-nvidia-cuda` | NVIDIA | CUDA |
 
 ```sh
 python3 packaging/build.py                 # dist/: .deb + .tar.gz per variant
-sudo dpkg -i dist/stratamoe-amd-rocm_0.3.0_all.deb
+sudo dpkg -i dist/stratamoe-amd-rocm_0.3.2_all.deb
 # or, anywhere else:
 ./install.sh                               # PREFIX=~/.local ./install.sh
 ```
@@ -106,7 +106,7 @@ switches (`idle unload`, `lazy load`, `api monitor`, `strict model`, `offline`).
 **Engine screen** (`x`) -- the knobs the engine's tuning lives in: the KV
 format, whole-window KV, the speculative `window` and its `lookup`, `expert
 swaps`, the VRAM reserve, RAM for the experts outside VRAM, the prompt batch and
-the prompt cache. Every row is a real flag of `strata-poly` or of
+the prompt cache. Every row is a real flag of the engine or of
 `serve/server.py`.
 
 Any row can be set from a script:

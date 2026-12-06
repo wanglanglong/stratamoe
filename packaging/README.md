@@ -7,14 +7,14 @@ install.
 
 ## Linux
 
-Three packages, one per vendor. All of them drive the one engine, `strata-poly`,
-from the engine install you already have (`$STRATA_HOME`, default `~/strata`):
+Three packages, one per vendor. All of them drive the one engine, from the
+engine install you already have (`$STRATA_HOME`, default `~/strata`):
 
-| package | vendor | backend | engine |
+| package | vendor | backend | engine build |
 |---|---|---|---|
-| `stratamoe-amd-rocm` | AMD | `hip` | `strata-poly` (ROCm wheels) |
-| `stratamoe-intel-sycl` | Intel | `sycl` | `strata-poly` (Level Zero) |
-| `stratamoe-nvidia-cuda` | NVIDIA | `cuda` | `strata-poly` (CUDA) |
+| `stratamoe-amd-rocm` | AMD | `hip` | ROCm/HIP |
+| `stratamoe-intel-sycl` | Intel | `sycl` | Level Zero |
+| `stratamoe-nvidia-cuda` | NVIDIA | `cuda` | CUDA |
 
 Every package also carries an empty `models/` folder beside the launcher
 (`lib/stratamoe/models`): put your `.gguf` files there and `stratamoe --list`
@@ -32,7 +32,7 @@ variant, no bundled `llama-server`, and nothing that runs on a machine without
 an engine install. `stratamoe` says so and stops when it cannot find one.
 
 The zips and the macOS archive that 0.2.x shipped under the same names are gone
-with that second engine: `strata-poly` starts from a POSIX engine install
+with that second engine: the engine starts from a POSIX engine install
 (`venv/bin/python`, `env-amd.sh`, the `render` group for `/dev/kfd`), so there
 is nothing honest to put in a `.zip` or a `.dmg`-shaped tar.
 
@@ -61,8 +61,8 @@ python3 packaging/build.py amd-rocm          # just this one
 ```
 
 ```
-dist/stratamoe-amd-rocm_0.3.0_all.deb      dpkg -i ...       (Linux)
-dist/stratamoe-amd-rocm-0.3.0.tar.gz       ./install.sh      (Linux)
+dist/stratamoe-amd-rocm_0.3.2_all.deb      dpkg -i ...       (Linux)
+dist/stratamoe-amd-rocm-0.3.2.tar.gz       ./install.sh      (Linux)
 dist/SHA256SUMS
 ```
 

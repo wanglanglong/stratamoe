@@ -1,5 +1,5 @@
 {
-  "version": "0.3.1",
+  "version": "0.3.2",
   "homepage": "https://github.com/wanglanglong/stratamoe",
   "maintainer": "wanglanglong <wanglanglong@users.noreply.github.com>",
   "variants": [
@@ -8,7 +8,6 @@
       "vendor": "amd",
       "backend": "hip",
       "label": "AMD · ROCm (HIP)",
-      "engine": "strata-poly",
       "blurb": "The strata engine on an AMD card through ROCm/HIP: the fastest path on this hardware.",
       "requires": [
         "an engine install built with --backend hip (setup.sh --backend hip)",
@@ -24,7 +23,6 @@
       "vendor": "intel",
       "backend": "sycl",
       "label": "Intel · Level Zero (SYCL)",
-      "engine": "strata-poly",
       "blurb": "The strata engine on Intel Arc through oneAPI Level Zero.",
       "requires": [
         "an engine install built with --backend sycl (setup.sh --backend sycl)",
@@ -37,7 +35,6 @@
       "vendor": "nvidia",
       "backend": "cuda",
       "label": "NVIDIA · CUDA",
-      "engine": "strata-poly",
       "blurb": "The strata engine with the CUDA kernels: the fast path on an NVIDIA card.",
       "requires": [
         "an engine install built (or fetched) for --backend cuda",
