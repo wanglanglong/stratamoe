@@ -2,29 +2,21 @@
 """
 stratamoe -- big MoE on the edge.
 
-A placement planner and terminal chat for mixture-of-experts GGUF models on
-machines that cannot hold them whole: the dense trunk and as many expert
-layers as fit stay on the GPU, the rest lives in RAM or is paged in from the
-NVMe through mmap.
+The terminal library behind the stratamoe menu: GGUF headers and their tensor
+table, the model list, and the chat, file tools and kept transcripts that run
+against the strata engine over the OpenAI API. There is one engine, and this
+module never starts one -- an address is all it wants.
 
-This is not a new inference engine. Every tensor is computed by llama.cpp's
-llama-server; stratamoe reads the GGUF tensor table, decides where each part
-should live on *this* machine, and drives llama-server with the matching
---n-gpu-layers / --n-cpu-moe flags.
+This is not an inference engine. Every tensor is computed by the strata engine;
+stratamoe reads the GGUF tensor table for the menu, and its chat, tools and
+history talk to an engine that is already running over the OpenAI API. It never
+starts one, and it has no second engine to fall back to.
 
-    ./stratamoe_ui.py art
-    ./stratamoe_ui.py doctor
-    ./stratamoe_ui.py plan MODEL.gguf
-    ./stratamoe_ui.py run  MODEL.gguf
-    ./stratamoe_ui.py run  MODEL.gguf --ask "hello"     # one turn, then exit
-
-    ./stratamoe_ui.py run  MODEL.gguf --resume FILE    # carry on a kept conversation
-
-    ./stratamoe_ui.py agent MODEL.gguf --dir ~/proj    # chat that can touch files
-    ./stratamoe_ui.py run  --url http://127.0.0.1:8080 # chat with an engine already up
-    ./stratamoe_ui.py serve MODEL.gguf                 # leave the server up
-    ./stratamoe_ui.py harnesses                        # what can talk to it
-    ./stratamoe_ui.py harness opencode MODEL.gguf      # ... and hand over
+    ./stratamoe_ui.py run  --url http://127.0.0.1:8080            # chat
+    ./stratamoe_ui.py run  --url ... --ask "hello"               # one turn, then exit
+    ./stratamoe_ui.py run  --url ... --resume FILE               # carry on a kept chat
+    ./stratamoe_ui.py agent --url ... --dir ~/proj               # chat that can touch files
+    ./stratamoe_ui.py harnesses --port 8080                      # what can talk to it
 """
 
 from __future__ import annotations
@@ -146,7 +138,7 @@ def star_field(width: int, step: int, rows: int = 1) -> list[str]:
 
 
 class LoadingArt:
-    """The animation under the banner while llama-server loads the weights.
+    """The animation under the banner while the engine loads the weights.
 
     draw() repaints the same block in place: the lines are erased and rewritten
     after a cursor-up, so a scene taller than one line does not scroll the
@@ -561,293 +553,6 @@ def vram_sysfs() -> list[tuple[str, float, float]]:
 DEVICE_RE = re.compile(r"^\s*(\S+):\s+(.+?)\s+\((\d+) MiB,\s*(\d+) MiB free\)")
 
 
-def gpu_devices(binary: str) -> list[dict]:
-    """Ask llama.cpp what it can actually use (Vulkan/CUDA aware)."""
-    try:
-        proc = subprocess.run(
-            [binary, "--list-devices"], capture_output=True, text=True, timeout=25
-        )
-        text = proc.stdout + proc.stderr
-    except (OSError, subprocess.SubprocessError):
-        text = ""
-    found = []
-    for line in text.splitlines():
-        m = DEVICE_RE.match(line)
-        if m:
-            found.append(
-                {
-                    "id": m.group(1),
-                    "name": m.group(2),
-                    "total": int(m.group(3)) * 1024 * 1024,
-                    "free": int(m.group(4)) * 1024 * 1024,
-                }
-            )
-    if found:
-        return found
-    return [
-        {"id": uid, "name": uid, "total": total, "free": free}
-        for uid, total, free in vram_sysfs()
-    ]
-
-
-def llama_binary(explicit: str | None = None) -> str:
-    cand = explicit or os.environ.get("STRATAMOE_SERVER") or "llama-server"
-    path = shutil.which(cand)
-    if not path:
-        raise SystemExit(
-            c("31", f"stratamoe: cannot find {cand}.")
-            + "\n  Install llama.cpp, or pass --server /path/to/llama-server"
-        )
-    return path
-
-
-# -------------------------------------------------------------------- plan
-
-RESERVE_VRAM = 768 * 1024 * 1024   # desktop/compositor headroom
-RESERVE_RAM = 1536 * 1024 * 1024   # OS + the rest of the session
-
-# An MoE whose experts do not fit in RAM reads them from the NVMe on every
-# token, and routing is skewed: a few experts take most of the calls. llama.cpp
-# can keep a VRAM cache of the CPU-resident experts (--moe-cache-mib), and on
-# this box that is worth more than another static layer: measured 8.9 tok/s
-# without it, 20-22 tok/s with 768-1536 MiB. Past ~2 GiB the card starts
-# spilling into host memory and decode falls off a cliff, so it is capped.
-CACHE_MIN = 256 * 1024 * 1024      # below this the cache is not worth a flag
-CACHE_MAX = 1536 * 1024 * 1024     # past ~2 GiB measured decode falls off a cliff
-CACHE_RESERVE = 768 * 1024 * 1024  # held back while placing static expert layers
-
-
-class Plan:
-    def __init__(self, info: ModelInfo, ram_total: float, ram_free: float,
-                 vram_total: float, vram_free: float, ctx: int,
-                 cache_override: int = -1) -> None:
-        self.info = info
-        self.ram_total = ram_total
-        self.ram_free = ram_free
-        self.vram_total = vram_total
-        self.vram_free = vram_free
-        self.ctx = ctx
-
-        self.kv = info.kv_per_ctx() * ctx
-        self.per_layer_expert = (
-            info.expert_bytes / info.expert_layer_count
-            if info.expert_layer_count else 0.0
-        )
-
-        gpu_space = max(0.0, vram_free - self.kv - RESERVE_VRAM)
-        self.ngl = 0
-        self.gpu_expert_layers = 0
-        self.moe_cache = 0
-        dense_fits = info.dense_bytes <= gpu_space
-
-        static_space = gpu_space
-        if info.is_moe and dense_fits:
-            # hold part of the card back for the hot-expert cache before
-            # deciding which layers get to live there permanently: a static
-            # layer is only warm if routing happens to pick it
-            static_space = max(0.0, gpu_space - CACHE_RESERVE)
-
-        if dense_fits:
-            self.ngl = info.layers
-            leftover = static_space - info.dense_bytes
-            if self.per_layer_expert > 0:
-                self.gpu_expert_layers = int(
-                    min(info.expert_layer_count, math.floor(leftover / self.per_layer_expert))
-                )
-        elif gpu_space > 0 and info.dense_bytes > 0:
-            self.ngl = int(max(0, math.floor(info.layers * gpu_space / info.dense_bytes * 0.9)))
-
-        self.n_cpu_moe = max(0, info.expert_layer_count - self.gpu_expert_layers)
-
-        if dense_fits:
-            self.static_vram = (info.dense_bytes
-                                + self.gpu_expert_layers * self.per_layer_expert)
-        else:
-            self.static_vram = gpu_space
-
-        want_cache = 0
-        if info.is_moe and dense_fits:
-            headroom = min(CACHE_MAX, max(0.0, gpu_space - self.static_vram))
-            want_cache = headroom if headroom >= CACHE_MIN else 0
-        if cache_override >= 0 and info.is_moe:
-            # a dense model has no CPU-resident experts to cache; llama.cpp
-            # rejects the flag outright, so never let an override add it
-            want_cache = cache_override * 1024 * 1024
-        self.moe_cache = int(want_cache)
-        self.vram_used = self.static_vram + self.kv + self.moe_cache
-        cpu_experts = self.n_cpu_moe * self.per_layer_expert
-        # per_layer_token_embd is a token-indexed lookup table: llama.cpp reads
-        # the rows for the tokens in the batch -- a few kilobytes -- however
-        # large the table is. Counting its file size as residency (10.7 GB on
-        # Qwen4-35B-A3B) made a model that fits in RAM look like it streamed,
-        # which turned on DirectIO and cost the whole GPU placement.
-        self.ram_used = cpu_experts + \
-            (0 if dense_fits else max(0.0, info.dense_bytes - gpu_space))
-        self.streaming = self.ram_used > max(0.0, ram_free - RESERVE_RAM)
-        # DirectIO keeps a streaming model out of the page cache so the mmap'd
-        # tail cannot evict the resident expert layers. It reads the CPU-side
-        # weights into anonymous memory, the per-layer lookup table included,
-        # so it only pays off -- and only fits -- when the file is bigger than
-        # RAM and that whole set is smaller than it. A Qwen4 model whose 10.7 GB
-        # table and 9.4 GB of experts together exceed RAM dies on the load with
-        # vk::Queue::submit: ErrorDeviceLost, measured on RADV/Navi14. The
-        # advanced flags can still force it either way.
-        eager = self.ram_used + info.ple_bytes
-        self.dio = info.file_bytes > ram_free and eager <= ram_free
-
-    def flags(self) -> list[str]:
-        f = ["-ngl", str(self.ngl)]
-        if self.info.is_moe:
-            f += ["--n-cpu-moe", str(self.n_cpu_moe)]
-        if self.moe_cache > 0:
-            f += ["--moe-cache-mib", str(self.moe_cache // (1024 * 1024))]
-        if self.info.ple_bytes:
-            # never worth a VRAM slot: it is bigger than the card
-            f += ["-ot", "per_layer_token_embd=CPU"]
-        if self.dio:
-            # Reading experts past RAM through the page cache evicts the ones
-            # that are resident, so every token re-reads both. DirectIO takes
-            # the model out of the page cache entirely: measured prefill
-            # 21.6 -> 39.2 tok/s on the 19.8 GiB model that does not fit.
-            f += ["-lm", "dio"]
-        f += ["-c", str(self.ctx)]
-        f += ["--no-warmup"]
-        return f
-
-    def command(self, binary: str, port: int, alias: str | None = None) -> list[str]:
-        cmd = [
-            binary, "-m", str(self.info.path),
-            "--host", "127.0.0.1", "--port", str(port),
-        ]
-        if alias:
-            # a stable id for /v1/models: harness configs are written once, not
-            # per model file
-            cmd += ["--alias", alias]
-        return cmd + self.flags() + [
-            # llama.cpp stops dead at the window by default, which cuts a long
-            # reply off mid-sentence. Shifting the window instead keeps the
-            # answer going: the oldest tokens slide out, the reply does not
-            # end. `-c` is still the KV cache in VRAM, not a length limit.
-            "--context-shift",
-        ]
-
-
-def make_plan(info: ModelInfo, ctx: int, gpus: list[dict],
-              cache_mib: int = -1, ngl: int | None = None,
-              cpu_moe: int | None = None, dio: str = "auto") -> Plan:
-    ram_total, ram_free = meminfo()
-    if gpus:
-        vram_total = sum(g["total"] for g in gpus)
-        vram_free = sum(g["free"] for g in gpus)
-    else:
-        vram_total = vram_free = 0.0
-    plan = Plan(info, ram_total, ram_free, vram_total, vram_free, ctx, cache_mib)
-    return override_placement(plan, ngl, cpu_moe, dio)
-
-
-def override_placement(plan: Plan, ngl: int | None = None,
-                       cpu_moe: int | None = None, dio: str = "auto") -> Plan:
-    """Apply the advanced flags to a plan; None or "auto" keeps the planner."""
-    info = plan.info
-    if ngl is not None:
-        plan.ngl = max(0, min(ngl, info.layers))
-    if cpu_moe is not None and info.is_moe:
-        plan.n_cpu_moe = max(0, min(cpu_moe, info.expert_layer_count))
-        plan.gpu_expert_layers = max(0, info.expert_layer_count - plan.n_cpu_moe)
-    if dio in ("on", "off"):
-        plan.dio = dio == "on"
-    return plan
-
-
-def render_plan(plan: Plan | Remote) -> str:
-    if isinstance(plan, Remote):
-        # no local weights and no flags of ours: the engine that is already up
-        # decided the placement when it started, and owns the card
-        return "\n".join([
-            "",
-            "  " + c("1", "attached") + "  " + plan.base
-            + c("2", f"   {plan.model}"),
-            "  " + c("2", f"window      {plan.ctx} tokens, as that engine reports it"),
-            "  " + c("2", "stratamoe starts nothing here: Chat, /plan and the history"
-                          " are the same, the placement is the engine's"),
-            "",
-        ])
-    info = plan.info
-    lines: list[str] = []
-    lines.append("")
-    lines.append("  " + c("2", f"{info.name}  ·  {info.arch}  ·  {info.quant}"))
-    parts = (f"  ({len(info.part_paths)} parts)" if len(info.part_paths) > 1 else "")
-    facts = [
-        f"file        {human(info.file_bytes)}{parts}",
-        f"dense trunk {human(info.dense_bytes)}",
-        f"experts     {human(info.expert_bytes)}"
-        + (f"  ({info.expert_layer_count} layers"
-           + (f", {info.experts_per_layer} experts, {info.expert_used} per token"
-              if info.experts_per_layer else "") + ")"
-           if info.is_moe else "  (none: dense model)"),
-        f"PLE table   {human(info.ple_bytes)}  (per-layer token embeddings, read per token)"
-        if info.ple_bytes else None,
-        f"context     {plan.ctx} tokens  (KV cache ~{human(plan.kv)})",
-        f"hot cache   {human(plan.moe_cache)} of CPU experts kept in VRAM"
-        if plan.moe_cache else None,
-    ]
-    for f in facts:
-        if f:
-            lines.append("  " + c("2", f))
-    if info.unknown_types:
-        lines.append("  " + c("33", f"warning: unknown quant type ids {sorted(info.unknown_types)}, sizes estimated"))
-    lines.append("")
-
-    if plan.vram_total > 0:
-        frac = plan.vram_used / plan.vram_total
-        if info.is_moe:
-            vram_note = (f"trunk + {plan.gpu_expert_layers}/{info.expert_layer_count} "
-                         f"expert layers + KV")
-            if plan.moe_cache:
-                vram_note += f" + {human(plan.moe_cache)} cache"
-        elif plan.ngl >= info.layers:
-            vram_note = "whole model on the GPU"
-        else:
-            vram_note = f"{plan.ngl}/{info.layers} layers on the GPU, the rest in RAM"
-        lines += box(
-            f"VRAM {human(plan.vram_total)}",
-            [c("36", bar(frac)) + f" {human(plan.vram_used)}", vram_note],
-        )
-    else:
-        lines += box("GPU", [c("33", "none detected, everything runs on the CPU")])
-
-    ram_frac = min(1.0, plan.ram_used / plan.ram_total) if plan.ram_total else 0
-    if info.is_moe:
-        ram_note = f"{plan.n_cpu_moe} expert layers on the CPU"
-    elif plan.ngl >= info.layers:
-        ram_note = "nothing to stage"
-    else:
-        ram_note = f"{info.layers - plan.ngl} layers in RAM"
-    lines += box(
-        f"RAM {human(plan.ram_total)}",
-        [
-            c("32" if not plan.streaming else "33", bar(ram_frac))
-            + f" {human(plan.ram_used)} resident",
-            ram_note,
-        ],
-    )
-
-    stream_note = (
-        c("33", "experts beyond RAM are paged in from the NVMe (mmap)")
-        if plan.streaming
-        else c("2", "weights fit in RAM + VRAM; only the lookup table is paged")
-    )
-    lines += box(
-        "NVMe",
-        [f"{human(info.file_bytes)} GGUF, mmap'd", stream_note],
-    )
-    lines.append("")
-    lines.append("  " + c("2", "flags") + "  " + " ".join(plan.flags()))
-    return "\n".join(lines)
-
-
-# ------------------------------------------------------------------ server
-
 class Server:
     def __init__(self, cmd: list[str], port: int, log_path: Path,
                  model_path: Path | str | None = None,
@@ -865,77 +570,6 @@ class Server:
     @property
     def base(self) -> str:
         return self._base or f"http://127.0.0.1:{self.port}"
-
-    def start(self) -> None:
-        self.log_path.parent.mkdir(parents=True, exist_ok=True)
-        self._log = open(self.log_path, "ab", buffering=0)
-        self._log.write(
-            f"\n=== {time.strftime('%F %T')} {' '.join(self.cmd)}\n".encode()
-        )
-        self.proc = subprocess.Popen(
-            self.cmd,
-            stdout=self._log,
-            stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL,
-        )
-
-    def wait_ready(self, timeout: float = 1800.0) -> None:
-        stop = threading.Event()
-        size = 0
-        try:
-            size = os.path.getsize(self.model_path) if self.model_path else 0
-        except OSError:
-            size = 0
-        where = f"on {human(self._vram())} GPU"
-        art = LoadingArt(f"loading {human(size)} {where}" if size else f"loading {where}")
-        spin = threading.Thread(target=self._spinner, args=(stop, art), daemon=True)
-        spin.start()
-        started = time.time()
-
-        def halt() -> None:
-            """Stop the animation and leave the cursor where it started."""
-            stop.set()
-            spin.join(timeout=1.0)
-            art.clear()
-
-        try:
-            while True:
-                if self.proc is not None and self.proc.poll() is not None:
-                    halt()
-                    raise SystemExit(
-                        c("31", "llama-server exited during load.") +
-                        f"\n  log: {self.log_path}\n" + tail(self.log_path, 15)
-                    )
-                try:
-                    with urlrequest.urlopen(self.base + "/health", timeout=2) as r:
-                        body = json.loads(r.read() or b"{}")
-                        if body.get("status") == "ok":
-                            halt()
-                            sys.stderr.write(
-                                c("2", f"  ready in {time.time() - started:.0f}s") + "\n"
-                            )
-                            return
-                except (urlerror.URLError, OSError, json.JSONDecodeError, ValueError):
-                    pass
-                if time.time() - started > timeout:
-                    halt()
-                    raise SystemExit(c("31", "timed out waiting for llama-server"))
-                time.sleep(1.0)
-        finally:
-            stop.set()
-
-    def _spinner(self, stop: threading.Event, art: LoadingArt) -> None:
-        if not art.on():
-            return          # piped or redirected: no animation to draw on
-        t0 = time.time()
-        while not stop.is_set():
-            art.draw(f"{art.label} · {time.time() - t0:.0f}s")
-            art.step += 1
-            stop.wait(0.12)
-        art.clear()
-
-    def _vram(self) -> float:
-        return sum(g["total"] for g in CURRENT_GPUS) if CURRENT_GPUS else 0.0
 
     def model_id(self) -> str:
         try:
@@ -957,7 +591,7 @@ class Server:
             "top_p": top_p,
         }
         # no cap unless one was asked for: 0 (and any negative value) leaves
-        # max_tokens out, and llama-server writes until the model stops
+        # max_tokens out, and the engine writes until the model stops
         if max_tokens > 0:
             body["max_tokens"] = max_tokens
         self.last_timings = {}
@@ -970,7 +604,7 @@ class Server:
         try:
             resp = urlrequest.urlopen(req, timeout=3600)
         except urlerror.HTTPError as exc:
-            # llama-server explains a refusal in the body; the chat shows the
+            # the engine explains a refusal in the body; the chat shows the
             # sentence instead of a traceback
             detail = ""
             try:
@@ -996,7 +630,7 @@ class Server:
                 if "error" in obj:
                     raise RuntimeError(obj["error"].get("message", str(obj["error"])))
                 if obj.get("timings"):
-                    # llama.cpp's own measurement, far better than guessing
+                    # the engine's own measurement, far better than guessing
                     self.last_timings = obj["timings"]
                 for choice in obj.get("choices", []):
                     delta = choice.get("delta") or {}
@@ -1014,7 +648,6 @@ class Server:
                 self.proc.kill()
 
 
-CURRENT_GPUS: list[dict] = []
 
 
 def tail(path: Path, n: int = 20) -> str:
@@ -1148,7 +781,7 @@ def recent_history(limit: int = 80) -> list[dict]:
 
 
 def history_turns(path: Path | str) -> list[dict]:
-    """Just role/content, the shape llama-server's messages take."""
+    """Just role/content, the shape the engine's messages take."""
     turns: list[dict] = []
     for turn in load_transcript(path).get("turns") or []:
         role, text = turn.get("role"), turn.get("content")
@@ -1205,11 +838,17 @@ def fit_history(history: list[dict], ctx: int, share: int = 2) -> int:
     return dropped
 
 
-def chat(server: Server, plan: Plan, prompt: str | None, temp: float,
+def remote_card(remote: Remote) -> str:
+    """Two lines about the engine this chat is talking to."""
+    return ("  " + c("1", "engine") + "  " + remote.base
+            + c("2", f"   ·   model {remote.model}   ·   window {remote.ctx}"))
+
+
+def chat(server: Server, remote: Remote, prompt: str | None, temp: float,
          max_tokens: int = 0, resume: str = "") -> None:
     history: list[dict] = history_turns(resume) if resume else []
-    track = Transcript(plan.info, "chat", resume=resume)
-    print(render_plan(plan))
+    track = Transcript(remote.info, "chat", resume=resume)
+    print(remote_card(remote))
     print()
     if history:
         print("  " + c("2", f"resumed {len(history)} turns from "
@@ -1221,7 +860,7 @@ def chat(server: Server, plan: Plan, prompt: str | None, temp: float,
     def turn(user: str) -> None:
         history.append({"role": "user", "content": user})
         track.add("user", user)
-        gone = fit_history(history, plan.ctx)
+        gone = fit_history(history, remote.ctx)
         if gone:
             # the kept transcript still has them: only the prompt forgets
             print("  " + c("2", f"forgot {gone} old turns to fit the window"))
@@ -1287,7 +926,7 @@ def chat(server: Server, plan: Plan, prompt: str | None, temp: float,
             print(HELP)
             continue
         if user == "/plan":
-            print(render_plan(plan))
+            print(remote_card(remote))
             continue
         if user == "/reset":
             history.clear()
@@ -1587,14 +1226,14 @@ def preview(text: str, n: int = 8) -> str:
     return out
 
 
-def agent_chat(server: Server, plan: Plan, prompt: str | None, temp: float,
+def agent_chat(server: Server, remote: Remote, prompt: str | None, temp: float,
                max_tokens: int, tools: Tools, steps: int,
                resume: str = "") -> None:
     history = [{"role": "system",
                 "content": TOOL_PROMPT.replace("{root}", str(tools.box.root))}]
     history += history_turns(resume) if resume else []
-    track = Transcript(plan.info, "files", root=str(tools.box.root), resume=resume)
-    print(render_plan(plan))
+    track = Transcript(remote.info, "files", root=str(tools.box.root), resume=resume)
+    print(remote_card(remote))
     print()
     print("  " + c("2", "tools: ls, read, grep, write, run")
           + c("2", f"   ·   open in {tools.box.root}"))
@@ -1615,7 +1254,7 @@ def agent_chat(server: Server, plan: Plan, prompt: str | None, temp: float,
             track.add("assistant", "\n".join(p for p in said if p.strip()))
 
         for step in range(steps + 1):
-            gone = fit_history(history, plan.ctx)
+            gone = fit_history(history, remote.ctx)
             if gone:
                 print("  " + c("2", f"forgot {gone} old turns to fit the window"))
             buf = ""
@@ -1705,7 +1344,7 @@ def agent_chat(server: Server, plan: Plan, prompt: str | None, temp: float,
             print(AGENT_HELP)
             continue
         if user == "/plan":
-            print(render_plan(plan))
+            print(remote_card(remote))
             continue
         if user == "/dir":
             print("  " + c("2", str(tools.box.root)))
@@ -1719,7 +1358,7 @@ def agent_chat(server: Server, plan: Plan, prompt: str | None, temp: float,
 
 # --------------------------------------------------------------- harnesses
 #
-# Every other coding agent speaks to llama-server over HTTP too, so the only
+# Every coding agent speaks to an OpenAI-compatible server over HTTP, so the only
 # work is telling each one where it lives. opencode, codex and pi take a
 # config file we can keep next to the cache (no home directory needed); claude
 # and hermes read environment variables / their own yaml.
@@ -2101,7 +1740,7 @@ def live_endpoint(port: int | None = None) -> dict | None:
 
 
 def clean_id(raw: str) -> str:
-    """A model id a harness can put in a URL: llama-server answers with the
+    """A model id a harness can put in a URL: an engine answers with the
     model's path when it was started without --alias."""
     raw = str(raw or "").strip()
     if not raw:
@@ -2147,19 +1786,12 @@ def running_endpoint(port: int) -> dict | None:
 #
 # Everything the chat and its tools need from a server is the OpenAI API:
 # /v1/models for the id, /v1/chat/completions for the turns, /health for the
-# window. So an engine that is already running can be chatted with, not only
-# handed to a harness -- and on this machine that matters, because a llama.cpp
-# placement is not the fastest way to run these weights. Measured on the same
-# box: the 22.8 GiB IQ2_XS Qwen4 MoE streams at ~3.2 tok/s through
-# llama-server whatever the flags (it exceeds RAM, and the eager set that
-# DirectIO needs -- experts + the 10.7 GiB PLE table -- is 16.7 GiB against
-# 15.5 GiB of RAM), while the strata engine serves the same file at
-# ~36.7 tok/s. No flag closes that gap; the engine does. `--url` points the
-# same chat, tools and history at the engine that is already up.
+# window. stratamoe starts nothing itself, so `--url` points the same chat,
+# tools and history at the strata engine that is already up.
 
 
 class RemoteInfo:
-    """Just enough of ModelInfo for the transcript file and the plan card."""
+    """Just enough of ModelInfo for the transcript file and the header line."""
 
     def __init__(self, model: str) -> None:
         self.name = model
@@ -2218,9 +1850,9 @@ def attach(url: str) -> tuple[Server, Remote]:
         ) from None
     model = clean_id(models[0].get("id")) if models else "local"
     ctx = 0
-    # the engine reports max_context on /health; llama-server reports n_ctx in
-    # default_generation_settings on /props. Either way the window is the
-    # engine's own number, which is what the prompt trimming should use.
+    # the engine reports max_context on /health; an OpenAI-compatible server
+    # reports n_ctx in default_generation_settings on /props. Either way the
+    # window is the engine's own number, which is what prompt trimming uses.
     for probe, key in (("/health", "max_context"), ("/props", "default_generation_settings")):
         try:
             body = _get_json(base + probe)
@@ -2272,7 +1904,7 @@ def _merge_toml_provider(path: Path, base: str) -> None:
     if marker in text:
         return
     block = (f"{marker}\n"
-             f'name = "stratamoe (llama-server)"\n'
+             f'name = "stratamoe (strata engine)"\n'
              f'base_url = "{base}"\n'
              'env_key = "STRATAMOE_API_KEY"\n'
              'wire_api = "responses"\n')
@@ -2303,7 +1935,7 @@ def prepare_harness(name: str, base: str, model: str, ctx: int
             "model": f"{ALIAS}/{model}",
             "provider": {ALIAS: {
                 "npm": "@ai-sdk/openai-compatible",
-                "name": "llama-server (stratamoe)",
+                "name": "strata engine (stratamoe)",
                 "options": {"baseURL": base, "apiKey": ALIAS},
                 "models": {model: {"name": f"{model} (local)",
                                    "limit": {"context": ctx, "output": 4096}}},
@@ -2390,143 +2022,6 @@ def prepare_harness(name: str, base: str, model: str, ctx: int
     return env, args, notes
 
 
-def attempt_plans(info: ModelInfo, ctx: int, plan: Plan) -> list[Plan]:
-    """The plans to try in order: as planned, then with less and less on the card.
-
-    A Vulkan load that runs out of device memory takes the whole process down
-    (`vk::Queue::submit: ErrorDeviceLost`), so a retry gives VRAM back in
-    steps instead of jumping straight to every weight in RAM: first the
-    hot-expert cache, then half the GPU expert layers, then all of them. The
-    all-CPU plan is the last resort and is the one that cannot work for a
-    model bigger than RAM -- which is the model this tool exists for.
-    """
-    def with_experts(gpu_experts: int, cache: int) -> Plan:
-        cand = Plan(info, plan.ram_total, plan.ram_free,
-                    plan.vram_total, plan.vram_free, ctx, cache)
-        # the retry changes how much is on the card, not what the user picked
-        cand.ngl = plan.ngl
-        cand.gpu_expert_layers = gpu_experts
-        cand.n_cpu_moe = max(0, info.expert_layer_count - gpu_experts)
-        cand.dio = plan.dio
-        return cand
-
-    plans = [plan]
-    if plan.moe_cache:
-        plans.append(with_experts(plan.gpu_expert_layers, 0))
-    # three steps down to none: long enough to find the biggest placement the
-    # card does take, short enough not to spend minutes on loads that fail
-    steps = min(3, plan.gpu_expert_layers)
-    for i in range(1, steps + 1):
-        plans.append(with_experts(plan.gpu_expert_layers * (steps - i) // steps, 0))
-    if plan.ngl:
-        plans.append(Plan(info, plan.ram_total, plan.ram_free, 0.0, 0.0, ctx, 0))
-    out: list[Plan] = []
-    for cand in plans:
-        if not out or cand.flags() != out[-1].flags():
-            out.append(cand)
-    return out
-
-
-def describe_retry(old: Plan, new: Plan) -> str:
-    """What the next attempt gives up, said in the line above it."""
-    if new.ngl == 0 and old.ngl:
-        return "loading every weight in RAM"
-    if new.gpu_expert_layers == old.gpu_expert_layers:
-        return "retrying without the hot cache"
-    return (f"retrying with {new.gpu_expert_layers} expert layers on the card"
-            f" instead of {old.gpu_expert_layers}")
-
-
-def bring_up(args, alias: str | None) -> tuple[Server, Plan | Remote]:
-    """Plan, start llama-server, wait until it answers, remember the endpoint."""
-    url = getattr(args, "url", None)
-    if url:
-        return attach(url)
-    if not getattr(args, "model", None):
-        raise SystemExit(
-            c("31", "stratamoe: no model given.")
-            + "\n  pass one:            stratamoe run MODEL.gguf"
-            + "\n  or use a running one: stratamoe run --url http://127.0.0.1:8080"
-        )
-    busy = running_endpoint(args.port)
-    if busy:
-        raise SystemExit(
-            c("31", f"stratamoe: port {args.port} is already serving "
-                     f"{busy.get('model')}.") +
-            f"\n  use --port N for a second server, or attach to this one with"
-            f"\n  stratamoe harness NAME (no model argument)"
-        )
-    info = open_model(args.model)
-    gpus = collect_gpus(args)
-    _, ram_free = meminfo()
-    ctx = args.ctx or default_ctx(info, ram_free)
-    plan = make_plan(info, ctx, gpus, getattr(args, "cache_mib", -1),
-                     getattr(args, "ngl", None), getattr(args, "cpu_moe", None),
-                     getattr(args, "dio", "auto"))
-    binary = llama_binary(args.server)
-    for line in banner().splitlines():
-        print("  " + c("36", line))
-    # a plan is a guess about the card: the desktop, another model or the
-    # Vulkan driver can take more than the reserve counted on. A load that
-    # fails that way is retried without the hot cache, then with every weight
-    # in RAM, instead of dropping back to the menu for another model.
-    attempts = attempt_plans(info, ctx, plan)
-    while True:
-        plan = attempts.pop(0)
-        server = Server(plan.command(binary, args.port, alias), args.port,
-                        state_dir() / "server.log", info.path)
-        print("  " + c("2", " ".join(server.cmd[1:])))
-        server.start()
-        try:
-            server.wait_ready()
-            break
-        except SystemExit:
-            if server.proc is None or server.proc.poll() is None:
-                raise     # a timeout: another attempt would only be slower
-            server.stop()
-            if not attempts:
-                raise
-            print("  " + c("33", "the card could not hold that plan; "
-                                  + describe_retry(plan, attempts[0])))
-    try:
-        endpoint_path().parent.mkdir(parents=True, exist_ok=True)
-        endpoint_path().write_text(json.dumps({
-            "base_url": f"http://127.0.0.1:{args.port}/v1",
-            "anthropic_base_url": f"http://127.0.0.1:{args.port}",
-            "port": args.port,
-            "model": alias or clean_id(info.name),
-            "path": str(info.path),
-            "ctx": ctx,
-            "pid": server.proc.pid if server.proc else 0,
-        }, indent=2) + "\n")
-    except OSError:
-        pass
-    return server, plan
-
-
-def cmd_serve(args) -> int:
-    server, _ = bring_up(args, args.alias)
-    base = f"http://127.0.0.1:{args.port}"
-    print()
-    print("  " + c("1", "serving"))
-    print(f"    openai      {base}/v1" + c("2", "   /v1/chat/completions, /v1/responses"))
-    print(f"    anthropic   {base}" + c("2", "   /v1/messages"))
-    print(f"    model       {args.alias}")
-    print()
-    print("  " + c("2", "point a harness at it:") + "  stratamoe harnesses")
-    print("  " + c("2", "Ctrl-C stops the server"))
-    print()
-    try:
-        while server.proc is not None and server.proc.poll() is None:
-            time.sleep(0.3)
-    except KeyboardInterrupt:
-        print()
-        return 0
-    finally:
-        server.stop()
-    return 1
-
-
 def cmd_harnesses(args) -> int:
     live = running_endpoint(args.port)
     base = live["base_url"] if live else f"http://127.0.0.1:{args.port}/v1"
@@ -2554,75 +2049,19 @@ def cmd_harnesses(args) -> int:
                   f"{spec['endpoint']:<12}{installed}")
             print("      " + c("2", spec["how"]))
         print()
-    print("  " + c("2", "stratamoe harness NAME MODEL.gguf    start the server, hand over"))
-    print("  " + c("2", "stratamoe serve MODEL.gguf           leave it up for anything else"))
+    print("  " + c("2", "start the engine with its own setup (setup.sh, START-HERE.bat),"))
+    print("  " + c("2", "then pick the harness in the stratamoe menu"))
     print()
     return 0
 
 
-def cmd_harness(args) -> int:
-    name = args.name
-    if name not in HARNESSES:
-        print(c("31", f"stratamoe: unknown harness {name!r}"), file=sys.stderr)
-        print("  known: " + ", ".join(HARNESSES), file=sys.stderr)
-        return 2
-    command = harness_command(name, args.command)
-    spec = HARNESSES[name]
-    if spec.get("kind") == "manual" or spec.get("kind") == "sdk" or not command:
-        # nothing to exec: hand back the endpoint and the block or snippet
-        live = running_endpoint(args.port)
-        base = live["base_url"] if live else f"http://127.0.0.1:{args.port}/v1"
-        model = str(live.get("model") or ALIAS)
-        ctx = int(live.get("ctx") or 8192)
-        print(harness_pointer(name, base, model, ctx))
-        return 0
-    if not command:
-        print(c("31", "stratamoe: the custom harness has no command."), file=sys.stderr)
-        print("  stratamoe harness custom MODEL.gguf --cmd \"aider\""
-              "   (or set $STRATAMOE_HARNESS_CMD)", file=sys.stderr)
-        return 2
-    binary = shutil.which(command[0])
-    if not binary:
-        print(c("31", f"stratamoe: {command[0]} is not on PATH."), file=sys.stderr)
-        print("  stratamoe harnesses lists what is installed.", file=sys.stderr)
-        return 127
-
-    live = running_endpoint(args.port)
-    owned: Server | None = None
-    if live:
-        base = live["base_url"]
-        model = str(live.get("model") or ALIAS)
-        ctx = int(live.get("ctx") or 8192)
-        print("  " + c("2", f"using the server already on port {args.port} "
-                           f"({model})"))
-    elif args.model:
-        server, plan = bring_up(args, args.alias)
-        owned, base, model, ctx = server, f"http://127.0.0.1:{args.port}/v1", args.alias, plan.ctx
-    else:
-        print(c("31", "stratamoe: no server on this port."), file=sys.stderr)
-        print("  pass a model: stratamoe harness %s MODEL.gguf" % name, file=sys.stderr)
-        return 2
-
+def cmd_run(args) -> int:
+    server, remote = attach(args.url)
     try:
-        try:
-            env, extra, notes = prepare_harness(name, base, model, ctx)
-        except HarnessNeedsConfig as exc:
-            print("  " + c("33", str(exc)))
-            return 0
-        print()
-        print("  " + c("1", name) + "  →  " + base + c("2", f"   model {model}"))
-        for note in notes:
-            print("  " + c("2", note))
-        print()
-        cmd = [binary] + command[1:] + extra + list(args.passthrough)
-        sys.stdout.flush()
-        try:
-            return subprocess.run(cmd, env={**os.environ, **env}).returncode
-        except KeyboardInterrupt:
-            return 130
+        chat(server, remote, args.ask, args.temp, args.max, args.resume or "")
     finally:
-        if owned is not None:
-            owned.stop()
+        server.stop()
+    return 0
 
 
 def cmd_agent(args) -> int:
@@ -2631,242 +2070,63 @@ def cmd_agent(args) -> int:
     except ToolError as exc:
         print(c("31", f"stratamoe: {exc}"), file=sys.stderr)
         return 2
-    server, plan = bring_up(args, ALIAS)
+    server, remote = attach(args.url)
     try:
         tools = Tools(box, auto=args.yolo)
-        agent_chat(server, plan, args.ask, args.temp, args.max, tools,
+        agent_chat(server, remote, args.ask, args.temp, args.max, tools,
                    args.max_steps, args.resume or "")
     finally:
         server.stop()
     return 0
 
 
-# -------------------------------------------------------------------- main
-
-def cmd_art(_: argparse.Namespace) -> int:
-    print()
-    for line in banner().splitlines():
-        print("  " + c("36", line))
-    print("  " + c("2", "big MoE on the edge · llama.cpp placement · expert streaming"))
-    print()
-    return 0
-
-
-def collect_gpus(args) -> list[dict]:
-    global CURRENT_GPUS
-    CURRENT_GPUS = gpu_devices(llama_binary(args.server))
-    return CURRENT_GPUS
-
-
-def cmd_doctor(args) -> int:
-    ram_total, ram_free = meminfo()
-    gpus = collect_gpus(args)
-    print()
-    for line in banner().splitlines():
-        print("  " + c("36", line))
-    print()
-    print("  " + c("1", "machine"))
-    print(f"    CPU       {os.cpu_count()} threads")
-    print(f"    RAM       {human(ram_total)} total, {human(ram_free)} available")
-    if gpus:
-        for g in gpus:
-            print(f"    GPU       {g['name']}  ({g['id']}, {human(g['free'])} free of {human(g['total'])})")
-    else:
-        print(f"    GPU       {c('33', 'none llama.cpp can use')}")
-    try:
-        with open("/proc/self/mountinfo") as fh:
-            pass
-        free = shutil.disk_usage(Path.home())
-        print(f"    disk      {human(free.free)} free on {Path.home()}")
-    except OSError:
-        pass
-    print()
-    print("  " + c("1", "server"))
-    binary = llama_binary(args.server)
-    print(f"    binary    {binary}")
-    ver_proc = subprocess.run([binary, "--version"], capture_output=True, text=True)
-    ver = (ver_proc.stdout + ver_proc.stderr).strip().splitlines()
-    print(f"    version   {ver[0] if ver else '?'}")
-    print()
-    return 0
-
-
-def open_model(path_str: str) -> ModelInfo:
-    path = Path(path_str).expanduser()
-    if not path.is_file():
-        raise SystemExit(c("31", f"stratamoe: no such model: {path}"))
-    try:
-        return ModelInfo(path)
-    except GGUFError as exc:
-        raise SystemExit(c("31", f"stratamoe: {path.name}: {exc}"))
-
-
-def default_ctx(info: ModelInfo, ram_free: float) -> int:
-    per_token = info.kv_per_ctx()
-    if per_token <= 0:
-        return 8192
-    budget = max(256 * 1024 * 1024, ram_free * 0.25)
-    ctx = int(budget / per_token)
-    ctx = max(4096, min(ctx, 32768))
-    # round to a power-of-two-ish step
-    return int(2 ** (ctx.bit_length() - 1))
-
-
-def cmd_plan(args) -> int:
-    info = open_model(args.model)
-    gpus = collect_gpus(args)
-    _, ram_free = meminfo()
-    ctx = args.ctx or default_ctx(info, ram_free)
-    plan = make_plan(info, ctx, gpus, args.cache_mib,
-                     args.ngl, args.cpu_moe, args.dio)
-    print(render_plan(plan))
-    print()
-    return 0
-
-
-def cmd_run(args) -> int:
-    server, plan = bring_up(args, None)
-    try:
-        chat(server, plan, args.ask, args.temp, args.max, args.resume or "")
-    finally:
-        server.stop()
-    return 0
-
-
-def add_placement(ap: argparse.ArgumentParser) -> None:
-    """The advanced knobs: leave them alone and the planner decides."""
-    ap.add_argument("--ngl", type=int, default=None, metavar="N",
-                    help="layers on the GPU (default: planned)")
-    ap.add_argument("--cpu-moe", type=int, default=None, metavar="N",
-                    help="expert layers kept on the CPU (default: planned)")
-    ap.add_argument("--dio", choices=("auto", "on", "off"), default="auto",
-                    help="DirectIO for a model that streams from the NVMe (default: planned)")
-
-
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         prog="stratamoe",
-        description="placement planner + terminal chat for big MoE GGUFs on llama.cpp",
+        description="terminal chat and file tools against the strata engine "
+                    "that is already running",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
     )
-    ap.add_argument("--server", help="path to llama-server (default: $STRATAMOE_SERVER or PATH)")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    p_art = sub.add_parser("art", help="print the banner")
-    p_art.set_defaults(func=cmd_art)
-
-    p_doc = sub.add_parser("doctor", help="show what this machine can run")
-    p_doc.set_defaults(func=cmd_doctor)
-
-    p_plan = sub.add_parser("plan", help="work out where each part of a model goes")
-    p_plan.add_argument("model")
-    p_plan.add_argument("--ctx", type=int, default=0, help="context tokens (0: auto)")
-    p_plan.add_argument("--cache-mib", type=int, default=-1,
-                        help="VRAM cache for CPU-resident experts, MiB (-1: auto, 0: off)")
-    add_placement(p_plan)
-    p_plan.set_defaults(func=cmd_plan)
-
-    p_run = sub.add_parser("run", help="plan, start llama-server and chat")
-    p_run.add_argument("model", nargs="?")
-    p_run.add_argument("--url", metavar="URL",
-                       help="chat with an engine that is already running "
-                            "(e.g. http://127.0.0.1:8080) instead of starting llama-server")
-    p_run.add_argument("--ctx", type=int, default=0, help="context tokens (0: auto)")
-    p_run.add_argument("--port", type=int, default=8099)
+    p_run = sub.add_parser("run", help="chat with the running engine")
+    p_run.add_argument("--url", required=True, metavar="URL",
+                       help="the engine's address, e.g. http://127.0.0.1:8080")
     p_run.add_argument("--temp", type=float, default=0.7)
     p_run.add_argument("--max", type=int, default=0,
                        help="cap generated tokens (0: unlimited)")
-    p_run.add_argument("--cache-mib", type=int, default=-1,
-                       help="VRAM cache for CPU-resident experts, MiB (-1: auto, 0: off)")
     p_run.add_argument("--ask", help="send one prompt, print the answer, exit")
     p_run.add_argument("--resume", metavar="FILE",
                        help="carry on a conversation kept in the history folder")
-    add_placement(p_run)
     p_run.set_defaults(func=cmd_run)
 
     p_agent = sub.add_parser("agent", help="chat with file tools, confined to one directory")
-    p_agent.add_argument("model", nargs="?")
-    p_agent.add_argument("--url", metavar="URL",
-                         help="run the tools against an engine that is already "
-                              "running instead of starting llama-server")
+    p_agent.add_argument("--url", required=True, metavar="URL")
     p_agent.add_argument("--dir", default=".",
                          help="the only directory ls/read/grep/write/run may touch (default: .)")
-    p_agent.add_argument("--ctx", type=int, default=0, help="context tokens (0: auto)")
-    p_agent.add_argument("--port", type=int, default=8099)
     p_agent.add_argument("--temp", type=float, default=0.4)
     p_agent.add_argument("--max", type=int, default=0,
                          help="cap generated tokens (0: unlimited)")
     p_agent.add_argument("--max-steps", type=int, default=12,
                          help="tool calls allowed per question (default: 12)")
-    p_agent.add_argument("--cache-mib", type=int, default=-1,
-                         help="VRAM cache for CPU-resident experts, MiB (-1: auto, 0: off)")
     p_agent.add_argument("--yolo", action="store_true",
                          help="write files and run commands without asking")
     p_agent.add_argument("--ask", help="send one prompt, run the tool loop, exit")
     p_agent.add_argument("--resume", metavar="FILE",
                          help="carry on a conversation kept in the history folder")
-    add_placement(p_agent)
     p_agent.set_defaults(func=cmd_agent)
 
-    p_serve = sub.add_parser("serve", help="start llama-server and leave it running")
-    p_serve.add_argument("model")
-    p_serve.add_argument("--ctx", type=int, default=0, help="context tokens (0: auto)")
-    p_serve.add_argument("--port", type=int, default=8099)
-    p_serve.add_argument("--cache-mib", type=int, default=-1,
-                         help="VRAM cache for CPU-resident experts, MiB (-1: auto, 0: off)")
-    p_serve.add_argument("--alias", default=ALIAS, help="model id served over the API")
-    add_placement(p_serve)
-    p_serve.set_defaults(func=cmd_serve)
-
-    p_list = sub.add_parser("harnesses", help="coding harnesses on this machine and how they connect")
+    p_list = sub.add_parser("harnesses",
+                            help="coding harnesses on this machine and how they connect")
     p_list.add_argument("--port", type=int, default=8099)
     p_list.set_defaults(func=cmd_harnesses)
-
-    p_harn = sub.add_parser("harness", help="start the server and launch a coding harness against it")
-    p_harn.add_argument("name", help="opencode, claude, codex, hermes or pi")
-    p_harn.add_argument("model", nargs="?", help="model to serve (omit to use a running server)")
-    p_harn.add_argument("--ctx", type=int, default=0, help="context tokens (0: auto)")
-    p_harn.add_argument("--port", type=int, default=8099)
-    p_harn.add_argument("--cache-mib", type=int, default=-1,
-                        help="VRAM cache for CPU-resident experts, MiB (-1: auto, 0: off)")
-    p_harn.add_argument("--cmd", dest="command", default=None,
-                        help="command to run for the custom harness")
-    p_harn.add_argument("--alias", default=ALIAS,
-                        help="model id if this command starts the server")
-    add_placement(p_harn)
-    p_harn.set_defaults(func=cmd_harness)
     return ap
 
 
-def split_passthrough(argv: list[str]) -> tuple[list[str], list[str]]:
-    """`stratamoe harness NAME [flags] [MODEL] -- <agent flags>`: whatever follows
-    the literal -- belongs to the agent. Cutting it here, rather than with a
-    REMAINDER positional, is what lets our own flags sit on either side of the
-    model -- a REMAINDER swallows them as soon as the model is not first."""
-    if "--" in argv:
-        cut = argv.index("--")
-        if "harness" in argv[:cut]:
-            return argv[:cut], argv[cut + 1:]
-    return list(argv), []
-
-
 def main(argv: list[str]) -> int:
-    argv, passthrough = split_passthrough(list(argv))
-    args = build_parser().parse_args(argv)
-    args.passthrough = passthrough
-    # Piped or redirected output is block-buffered, which lets warnings and the
-    # llama-server log interleave into the middle of the plan and the replies. A
-    # line at a time keeps a recorded session readable.
-    try:
-        sys.stdout.reconfigure(line_buffering=True)
-    except (AttributeError, ValueError):
-        pass
-    try:
-        return args.func(args)
-    except KeyboardInterrupt:
-        print()
-        return 130
+    args = build_parser().parse_args(list(argv))
+    return args.func(args)
 
 
 if __name__ == "__main__":

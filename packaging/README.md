@@ -60,7 +60,7 @@ directly; the setup already put the card's libraries on the path.
 usr/bin/stratamoe                    shim: finds the library, exports the backend file
 usr/bin/stratamoe-uninstall          removes this install again
 usr/lib/stratamoe/stratamoe.py       the launcher
-usr/lib/stratamoe/stratamoe_ui.py    the menu and terminal reader it is built on
+usr/lib/stratamoe/stratamoe_ui.py    the model list, terminal reader and the chat behind --url
 usr/lib/stratamoe/stratamoe_core.py  colours, the star field, the chat behind --url
 usr/lib/stratamoe/models/            where the .gguf files go
 usr/share/stratamoe/backend.json     which backend and engine this package starts

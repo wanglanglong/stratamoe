@@ -93,7 +93,7 @@ ROOT = engine_root()
 TERMINAL = ROOT / "terminal"
 SERVER = TERMINAL / "serve" / "server.py"
 ENV_SH = ROOT / "env-amd.sh"
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 # the engine's own setup makes a private env on every platform: bin/python on a
 # POSIX install, Scripts/python.exe on Windows
 VENV_PY = (TERMINAL / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
