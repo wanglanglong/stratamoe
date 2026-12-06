@@ -1,7 +1,7 @@
 {
   "version": "0.1.0",
   "homepage": "https://github.com/wanglanglong/stratamoe",
-  "maintainer": "Thatbonelabboi <wanglanglong@users.noreply.github.com>",
+  "maintainer": "wanglanglong <wanglanglong@users.noreply.github.com>",
   "variants": [
     {
       "slug": "amd-rocm",
