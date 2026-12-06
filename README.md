@@ -1,0 +1,163 @@
+# stratamoe
+
+A menu in front of [PolyStrata](https://github.com/simplexai-labs/PolyStrata)'s
+engine: every installed mixture-of-experts model on one screen, its settings a
+key away, and a reply ceiling that is not pi's 16k default.
+
+```
+  █▀▀▀ █▀▀▀█ █▀▀█  █▀▀█ █▀▀▀█ █▀▀█     █▀▄▀█ █▀▀█ █▀▀▀
+  ▀▀▀█   █   █▄▄▀  █▄▄█   █   █▄▄█     █ ▀ █ █  █ █▀▀▀
+  ▀▀▀▀   ▀   ▀  ▀  ▀  ▀   ▀   ▀  ▀     ▀   ▀ ▀▀▀▀ ▀▀▀▀
+  big MoE on PolyStrata's engine · pick a model, set the ceiling
+
+  models   4 installed   ↑↓ ⏎   d doctor   q
+    Qwen4-35B-A3B-UD-Q4_K_M                        32.8 GB  qwen4exp
+    Qwen4-35B-A3B-UD-Q2_K_XL                       25.8 GB  qwen4exp
+  ▸ Qwen4-35B-A3B UD-IQ2_XS                        22.8 GB  qwen4exp
+    Qwen4-35B-A3B-UD-IQ1_S                         19.8 GB  qwen4exp
+  3 from ~/models · their config is built here
+```
+
+**Why it exists.** pi caps every request at its model entry's `maxTokens`, and
+an entry without one gets 16384 (`provider-composer.js`). That is the 16k a
+large `write` tool call runs into: the reply is cut off half-way and the tool
+arguments arrive truncated. There is no switch for it in the agent, so this menu
+owns the number instead -- it writes the ceiling you pick into the `polystrata`
+entry of `~/.pi/agent/models.json` before pi starts, and hands it to the chat as
+`--max`.
+
+## Install
+
+A package pins the launcher to one GPU vendor and one backend:
+
+| package | card | engine |
+|---|---|---|
+| `stratamoe-amd-rocm` | AMD | PolyStrata `strata-poly`, ROCm/HIP |
+| `stratamoe-amd-vulkan` | AMD | llama.cpp, Vulkan |
+| `stratamoe-intel-vulkan` | Intel | llama.cpp, Vulkan |
+| `stratamoe-intel-sycl` | Intel | PolyStrata `strata-poly`, Level Zero |
+| `stratamoe-nvidia-vulkan` | NVIDIA | llama.cpp, Vulkan |
+| `stratamoe-nvidia-cuda` | NVIDIA | PolyStrata `strata-poly`, CUDA |
+
+```sh
+python3 packaging/build.py                 # dist/: a .deb and a .tar.gz per variant
+sudo dpkg -i dist/stratamoe-amd-rocm_0.1.0_all.deb
+# or, anywhere else:
+./install.sh                               # PREFIX=~/.local ./install.sh
+```
+
+Building them is in [`packaging/README.md`](packaging/README.md); what each
+variant needs is in [`packaging/variants.json`](packaging/variants.json) and in
+the `BACKEND.md` inside the package.
+
+From a checkout, without packaging:
+
+```sh
+./stratamoe.py                 # the menu
+./stratamoe.py --list          # what it would offer, then exit
+```
+
+Either way it needs `python3` (3.9 or newer) and nothing else: the launcher, the
+menu and the chat are three files, standard library only. The engine is
+separate -- a PolyStrata install (`$POLYSTRATA_HOME`, default `~/polystrata`)
+for the `rocm`/`cuda`/`sycl` backends, a Vulkan `llama-server` on `PATH` for
+the `vulkan` ones.
+
+## The menu
+
+`⏎` on a model opens its settings; `x` opens the engine screen; `p` prints the
+whole argv a start would use; `d` is the doctor (what is installed, which
+tokenizer, what is answering on the port, the last log lines); `a` asks one
+question and quits; `esc` goes back.
+
+**Settings** -- context, reply ceiling, temperature, threads, port, session
+(`pi`, `chat`, `files`, `serve`), the `files` sandbox (`work dir`, `max steps`,
+`approvals`), and the server's own switches (`idle unload`, `lazy load`,
+`api monitor`, `strict model`, `offline`).
+
+**Engine screen** (`x`) -- the knobs PolyStrata's tuning lives in: the KV
+format, whole-window KV, the speculative `window` and its `lookup`, `expert
+swaps`, the VRAM reserve, RAM for the experts outside VRAM, the prompt batch and
+the prompt cache. Every row is a real flag of `strata-poly` or of
+`serve/server.py`.
+
+Any row can be set from a script:
+
+```sh
+stratamoe --set idle=900 --set kv=q4_0 --dry-run
+stratamoe --model Q2_K_XL --port 8081 --set lazy=true --session serve
+```
+
+## The context window
+
+`context` is not a fixed ladder that stops at 64k. The menu reads
+`<arch>.context_length` from the model's own GGUF header and offers every rung
+up to it -- 8k, 16k, 32k, 64k, 128k, 256k, 512k, and the ceiling itself (1M for
+the Qwen4 files here). The row's note shows what that window costs in KV cache
+at the format the engine screen has selected, so a window the card cannot hold
+is visible before the load rather than after it:
+
+```
+  ▸ context      262144 tokens     up to 1048576: this model's own ceiling · KV ~5.4 GB here
+```
+
+`s kv cache` (`q8_0`, `fp16`, `q4_0`) and `kv whole` are what make a large
+window affordable: q4_0 is roughly a quarter of the fp16 cache, and *grows with
+the chat* only reserves what the conversation has reached.
+
+## Where the models come from
+
+Every `terminal/strata-*.json` PolyStrata's setup wrote, plus every GGUF under
+`~/models` (and `$STRATAMOE_MODELS`, `:`-separated), a split set counted once,
+biggest first.
+
+A GGUF in `~/models` has no config of its own, so one is built for it from an
+installed model: the same engine, library dirs and backend, and the flags this
+card was measured with (the KV format, `--kv-whole`). The expert profile is left
+out on purpose -- it is a list of which experts *that* quant used -- and the
+tokenizer is lent from the installed model, which is right for another quant of
+the same weights and wrong for another family; the card says which of the two
+happened. With the `vulkan` backend none of that is needed: llama.cpp reads the
+file's own vocabulary and easymoe plans the placement.
+
+## Backends
+
+`--backend hip|cuda|sycl|vulkan|auto` (or `$STRATAMOE_BACKEND`) picks the engine;
+a package's `backend.json` supplies the default, and `auto` takes whatever the
+model's PolyStrata config was built for. The `hip`, `cuda` and `sycl` backends
+start `serve/server.py` with PolyStrata's environment (`env-amd.sh`, the
+`render` group for `/dev/kfd`, `POLYSTRATA_HOME`). The `vulkan` backend runs
+`easymoe serve` on the same port instead, which plans `-ngl`, the experts left
+in RAM and DirectIO, and keeps llama-server up: the sessions, `--attach` and the
+OpenAI endpoint are identical.
+
+## Measured here
+
+AMD Radeon RX 5500 8 GB, Ryzen 5 3600, 15.5 GB RAM, NVMe, same Qwen4-35B-A3B
+family, greedy, 96-128 token replies (the noise floor on this box is ±2 tok/s):
+
+| weights | engine | decode |
+|---|---|---|
+| UD-IQ2_XS, 22.8 GiB | PolyStrata (HIP) | **36.7 tok/s** |
+| UD-IQ2_XS, 22.8 GiB | llama.cpp, hot cache 800-2048 MiB | 3.2 - 3.8 tok/s |
+| UD-IQ1_S, 19.8 GiB | llama.cpp, hot cache 899 MiB, no DirectIO | 4.7 tok/s |
+
+That difference is the reason `stratamoe` exists: PolyStrata's engine streams
+the experts itself instead of leaving that to mmap, and the launcher keeps every
+one of its flags instead of re-planning them.
+
+## What it will not do
+
+- Compile or install the engine. PolyStrata's own `setup.sh` does that, and the
+  package's backend has to match it.
+- Fit a window the card cannot hold. The KV size in the `context` note is an
+  estimate from the header; `kv whole` off and a smaller KV format are the two
+  ways to make a big window fit.
+- Hide a quant's damage. At ~1.7 bits a 35B model still routes and reasons, but
+  its prose degrades visibly.
+- Keep the model inside a directory in the `files` session: `run` is a real
+  shell. The file tools are sandboxed, commands you approve are not.
+
+## Licence
+
+None yet -- add one before publishing.
