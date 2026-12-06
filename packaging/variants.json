@@ -1,7 +1,7 @@
 {
   "version": "0.1.0",
-  "homepage": "",
-  "maintainer": "thoma <thoma@localhost>",
+  "homepage": "https://github.com/Thatbonelabboi/stratamoe",
+  "maintainer": "Thatbonelabboi <Thatbonelabboi@users.noreply.github.com>",
   "variants": [
     {
       "slug": "amd-rocm",

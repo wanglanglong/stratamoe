@@ -160,4 +160,5 @@ one of its flags instead of re-planning them.
 
 ## Licence
 
-None yet -- add one before publishing.
+Not chosen yet. Until one is added, the default applies: all rights reserved.
+Open an issue if you want this settled before you build on it.
