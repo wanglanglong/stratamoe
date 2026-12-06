@@ -71,7 +71,7 @@ ROOT = Path(os.environ.get("POLYSTRATA_HOME") or HOME / "polystrata").expanduser
 TERMINAL = ROOT / "terminal"
 SERVER = TERMINAL / "serve" / "server.py"
 ENV_SH = ROOT / "env-amd.sh"
-VERSION = "0.3.0"
+VERSION = "0.2.0"
 VENV_PY = TERMINAL / ".venv" / "bin" / "python"
 EASYMOE = Path(__file__).resolve().with_name("easymoe.py")
 PI_CONFIG = HOME / ".pi" / "agent" / "models.json"
@@ -91,6 +91,9 @@ BACKENDS = {
     "cuda": {"label": "NVIDIA CUDA", "engine": "strata-poly", "env": {}},
     "sycl": {"label": "Intel Arc (Level Zero)", "engine": "strata-poly", "env": {}},
     "vulkan": {"label": "Vulkan", "engine": "llama.cpp", "env": {}},
+    # macOS: no ROCm, no CUDA, no Level Zero, and llama.cpp reaches the Apple
+    # GPU through Metal, so that is the whole engine on a Mac.
+    "metal": {"label": "Apple Metal", "engine": "llama.cpp", "env": {}},
 }
 BACKEND_FILE = Path("/usr/share/stratamoe/backend.json")
 _ACTIVE_BACKEND = "auto"
@@ -188,8 +191,8 @@ def ram_text(mib: int) -> str:
 
 # ---------------------------------------------------------------- backends
 
-def backend_from_file() -> str:
-    """The backend the package that installed this copy was built for.
+def package_pin() -> dict:
+    """The `backend.json` of the package that installed this copy.
 
     Each package writes `share/stratamoe/backend.json` beside the source, so
     `stratamoe-amd-rocm` and `stratamoe-amd-vulkan` are not the same file with
@@ -199,10 +202,31 @@ def backend_from_file() -> str:
     try:
         data = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
-        return ""
-    if not isinstance(data, dict):
-        return ""
-    return str(data.get("backend") or "").strip().lower()
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def backend_from_file() -> str:
+    return str(package_pin().get("backend") or "").strip().lower()
+
+
+def backend_engine(name: str | None = None) -> str:
+    """Which engine a backend runs here: the package may pin a different one.
+
+    On Linux the backend and the engine are the same choice -- `hip` means
+    PolyStrata's ROCm build. On Windows nothing of PolyStrata's starts natively,
+    so the `cuda`/`hip`/`sycl` zips run llama.cpp's `llama-server.exe` built for
+    that backend instead. A package therefore carries both, and its `engine`
+    applies only to the backend it pins: `--backend hip` on a CUDA zip still
+    means PolyStrata's HIP build.
+    """
+    name = name or backend_name()
+    pin = package_pin()
+    pinned = str(pin.get("backend") or "").strip().lower()
+    engine = str(pin.get("engine") or "").strip()
+    if pinned == name and engine in ("strata-poly", "llama.cpp"):
+        return engine
+    return BACKENDS[name]["engine"]
 
 
 def set_backend(name: str | None) -> str:
@@ -226,8 +250,8 @@ def backend_short() -> str:
     name = backend_name()
     if name == "auto":
         return "PolyStrata's engine"
-    if BACKENDS[name]["engine"] == "llama.cpp":
-        return "Vulkan · llama.cpp"
+    if backend_engine(name) == "llama.cpp":
+        return BACKENDS[name]["label"] + " · llama.cpp"
     return "PolyStrata · " + name.upper()
 
 
@@ -236,8 +260,8 @@ def backend_label() -> str:
     name = backend_name()
     if name == "auto":
         return "PolyStrata's engine, as this install built it"
-    if BACKENDS[name]["engine"] == "llama.cpp":
-        return "llama.cpp · Vulkan, placed by easymoe"
+    if backend_engine(name) == "llama.cpp":
+        return f"llama.cpp · {BACKENDS[name]['label']}, placed by easymoe"
     return "PolyStrata · " + BACKENDS[name]["label"]
 
 
@@ -695,7 +719,7 @@ def llama_argv(model: dict, settings: dict) -> list[str]:
 
 def engine_argv(model: dict, settings: dict) -> list[str]:
     name = backend_name()
-    if BACKENDS[name]["engine"] == "llama.cpp":
+    if backend_engine(name) == "llama.cpp":
         return llama_argv(model, settings)
     if name in ("auto", "hip"):
         return with_card_env(server_argv(model, settings))
@@ -703,13 +727,14 @@ def engine_argv(model: dict, settings: dict) -> list[str]:
 
 
 def start_engine(model: dict, settings: dict) -> subprocess.Popen:
-    if os.name != "posix" and BACKENDS[backend_name()]["engine"] != "llama.cpp":
+    if os.name != "posix" and backend_engine() != "llama.cpp":
         # the strata-poly start is written for a POSIX install: venv/bin/python,
         # env-amd.sh, the render group. Say that instead of half-starting it.
-        raise SystemExit(me.c("31", "stratamoe: the strata-poly backends start from a "
+        # The -win64 packages pin engine "llama.cpp", so they never land here.
+        raise SystemExit(me.c("31", "stratamoe: PolyStrata's engine starts from a "
                               "POSIX install.")
-                         + "\n  Windows: --backend vulkan (llama-server.exe), or run"
-                           " the engine under WSL")
+                         + "\n  Windows: run one of the -win64 packages, which start"
+                           " llama-server.exe, or the engine under WSL")
     argv = engine_argv(model, settings)
     env = dict(os.environ, POLYSTRATA_HOME=str(ROOT), **BACKENDS[backend_name()]["env"])
     log = log_path(model, settings)
@@ -887,7 +912,7 @@ def _card(model: dict, settings: dict, base: str, engine: str | None = None) -> 
                                                       + (f" · {model['arch']}" if model.get("arch") else "")))
         print("    window   " + f"{int(settings['ctx'])} tokens" + me.c("2",
               f"  ·  replies up to {replies}"))
-        if BACKENDS[backend_name()]["engine"] == "llama.cpp":
+        if backend_engine() == "llama.cpp":
             print("    engine   " + me.c("2", "llama.cpp · layers on the card,"
                                          " experts in RAM, the rest from disk"))
         else:
@@ -899,7 +924,7 @@ def _card(model: dict, settings: dict, base: str, engine: str | None = None) -> 
                   f"unloads the model after {idle_text(int(settings['idle']))} quiet"))
     print("    openai   " + base + "/v1" + me.c("2", "   ·   /v1/chat/completions, /v1/responses"))
     if (engine is None and model.get("config_path") is None
-            and BACKENDS[backend_name()]["engine"] != "llama.cpp"):
+            and backend_engine() != "llama.cpp"):
         print("    config   " + me.c("2", "built here: the installed engine, this file, its own cache")
               + me.c("2", f"  ·  {menu.short_path(str(model['source']))}"))
     if engine is None and model.get("tokenizer_note"):
@@ -1649,7 +1674,7 @@ class UI:
 
 def _flag_summary(model: dict, settings: dict) -> list[str]:
     """The flags this start sets, as the screen under the rows prints them."""
-    if BACKENDS[backend_name()]["engine"] == "llama.cpp":
+    if backend_engine() == "llama.cpp":
         # the engine rows below are strata-poly's: on Vulkan the placement is
         # easymoe's, so the line shows what actually starts instead
         return ["--ctx", str(int(settings["ctx"])),
@@ -1763,7 +1788,8 @@ def main(argv: list[str]) -> int:
                     help="print the config and argv a start would use")
     ap.add_argument("--backend", choices=sorted(BACKENDS),
                     help="engine backend: hip (AMD ROCm), cuda (NVIDIA), "
-                         "sycl (Intel Arc) or vulkan (llama.cpp); the package's own by default")
+                         "sycl (Intel Arc), vulkan (llama.cpp) or metal (Apple); "
+                         "the package's own by default")
     ap.add_argument("--version", action="version", version=f"stratamoe {VERSION}")
     args = ap.parse_args(argv)
     set_backend(args.backend)
@@ -1773,10 +1799,11 @@ def main(argv: list[str]) -> int:
     ensure_card_access(list(argv))
 
     models = engine_models()
-    if not TERMINAL.is_dir() and BACKENDS[backend_name()]["engine"] != "llama.cpp":
+    if not TERMINAL.is_dir() and backend_engine() != "llama.cpp":
         raise SystemExit(me.c("31", f"stratamoe: no PolyStrata install at {ROOT}.")
                          + "\n  install it with: polystrata"
-                         + "\n  or run the Vulkan build with no engine build: --backend vulkan")
+                         + "\n  or run a llama.cpp build with no engine: --backend vulkan"
+                           " (--backend metal on a Mac)")
     if args.list:
         if not models:
             print(f"no PolyStrata model installed under {TERMINAL}")

@@ -28,7 +28,8 @@ entry of `~/.pi/agent/models.json` before pi starts, and hands it to the chat as
 
 ## Install
 
-A package pins the launcher to one GPU vendor and one backend:
+A package pins the launcher to one GPU vendor and one backend. On Linux that
+backend is the engine:
 
 | package | card | engine |
 |---|---|---|
@@ -40,25 +41,32 @@ A package pins the launcher to one GPU vendor and one backend:
 | `stratamoe-nvidia-cuda` | NVIDIA | PolyStrata `strata-poly`, CUDA |
 
 ```sh
-python3 packaging/build.py                 # dist/: a .deb, a .tar.gz and a .zip per variant
-sudo dpkg -i dist/stratamoe-amd-rocm_0.3.0_all.deb
+python3 packaging/build.py                 # dist/: .deb + .tar.gz per Linux variant,
+                                           # .zip per Windows variant, one macOS archive
+sudo dpkg -i dist/stratamoe-amd-rocm_0.2.0_all.deb
 # or, anywhere else:
 ./install.sh                               # PREFIX=~/.local ./install.sh
 ```
 
 On Windows each variant is a `.zip`: unzip it and run `stratamoe.cmd`, or
 `powershell -ExecutionPolicy Bypass -File install.ps1` to put it on your PATH.
-Windows has no `termios`, so there is no raw-mode menu there — the flags are the
-whole tool (`--list`, `--harnesses`, `--dry-run`, `--session serve --model
-NAME`, `--set KEY=VALUE`) — and only the Vulkan zips can start an engine, since
-the `hip`/`cuda`/`sycl` start path is a POSIX install (`venv/bin/python`,
-`env-amd.sh`, the `render` group). Those want WSL with the Linux package.
+The same six names exist there, and each one really is that backend: the zips
+pin the **llama.cpp** build for it — `win-cuda`, `win-rocm` (`win-hip-radeon` on
+older releases), `win-sycl`, `win-vulkan` — so a native `llama-server.exe`
+starts. PolyStrata's own engine cannot come along: `strata-poly` is built for a
+POSIX install (`venv/bin/python`, `env-amd.sh`, the `render` group for
+`/dev/kfd`), so the zips drive llama.cpp instead of half-starting an engine that
+would not run. Windows has no `termios` either, so there is no raw-mode menu —
+the flags are the whole tool (`--list`, `--harnesses`, `--dry-run`, `--session
+serve --model NAME`, `--set KEY=VALUE`).
 
-On macOS each variant is a `-macos.tar.gz`: unpack it and run `./install.sh`.
-The menu works there as it does on Linux — same raw-mode terminal, `python3`
-from Homebrew or the system — and the `vulkan` packages start `llama-server`,
-which on a Mac is the Metal build of llama.cpp. ROCm, CUDA and Level Zero have
-no macOS build, so the `hip`/`cuda`/`sycl` archives say that in `BACKEND.md`.
+macOS is a single archive, `stratamoe-0.2.0-macos.tar.gz`: unpack it and run
+`./install.sh`. There is no vendor split there, because macOS has no ROCm, no
+CUDA and no Level Zero to split over — llama.cpp reaches the Apple GPU through
+Metal, so the package pins `metal` and starts llama.cpp's Metal `llama-server`,
+on Apple Silicon and Intel Macs alike. The menu works exactly as it does on
+Linux: same raw-mode terminal, `python3` from the Xcode command line tools or
+Homebrew.
 
 Building them is in [`packaging/README.md`](packaging/README.md); what each
 variant needs is in [`packaging/variants.json`](packaging/variants.json) and in

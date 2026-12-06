@@ -12,10 +12,8 @@ the menu, the models and the reply ceiling do not fork per vendor.
 
 Each variant produces a `.deb` (installed with `dpkg -i`), a relocatable
 `.tar.gz` with an `install.sh` for everything else, a `-win64.zip` with a
-`stratamoe.cmd` and an `install.ps1`, and a `-macos.tar.gz` with the same POSIX
-`install.sh`, plus a `SHA256SUMS` over what was built. `dpkg-deb` is used when
-it is installed; the tarballs and zips always build.
-"""
+`stratamoe.cmd` and an `install.ps1`, and a `SHA256SUMS` over what was built.
+`dpkg-deb` is used when it is installed; the tarballs and zips always build."""
 
 from __future__ import annotations
 
@@ -212,26 +210,21 @@ WIN_COMMON = (
     "There is no raw-mode menu on Windows (no `termios`), so the flags are the\n"
     "whole tool there: `stratamoe --list`, `--harnesses`, `--dry-run`,\n"
     "`--session serve --model NAME`, `--set KEY=VALUE`.\n\n"
-)
-
-WIN_VULKAN = WIN_COMMON + (
-    "This variant runs `llama-server.exe` built with Vulkan, so that binary has to\n"
-    "be on PATH; the bundled easymoe plans the placement and the port, exactly as\n"
-    "it does on Linux.\n"
-)
-
-WIN_ENGINE = WIN_COMMON + (
-    "This variant pins PolyStrata's own engine, and that start path is a POSIX\n"
-    "install: `venv/bin/python`, `env-amd.sh`, the `render` group for /dev/kfd. On\n"
-    "native Windows the launcher stops with a message saying so rather than\n"
-    "half-starting it. Use the Vulkan zip there, or run this one under WSL with\n"
-    "the matching Linux `.deb`/tarball.\n"
+    "### The engine\n\n"
+    "This zip pins `{backend}`, and it runs that backend through **llama.cpp**\n"
+    "rather than through PolyStrata. `strata-poly` is built for a POSIX install\n"
+    "(`venv/bin/python`, `env-amd.sh`, the `render` group for `/dev/kfd`), so it\n"
+    "does not start on native Windows. What starts here is `llama-server.exe`\n"
+    "from llama.cpp's Windows build. That is {llama}. Put that folder on `PATH`\n"
+    "and easymoe plans the placement exactly as it does on Linux. `--backend\n"
+    "vulkan` works on any of these zips as well, if the Vulkan build is the one\n"
+    "you have.\n"
 )
 
 
 def win_doc(variant: dict) -> str:
-    body = WIN_VULKAN if variant["engine"] == "llama.cpp" else WIN_ENGINE
-    return doc(variant) + "\n" + body
+    return doc(variant) + "\n" + WIN_COMMON.format(
+        backend=variant["backend"], llama=variant.get("llama") or "matching")
 
 
 def build_zip(variant: dict, root: Path, dist: Path) -> Path:
@@ -284,29 +277,21 @@ MAC_COMMON = (
     "Unpack and run `./install.sh` (or `PREFIX=$HOME/.local ./install.sh`): it is\n"
     "POSIX sh and needs nothing but `python3`, 3.9 or newer. The menu is a raw-mode\n"
     "terminal, so it behaves exactly as it does on Linux.\n\n"
-)
-
-MAC_VULKAN = MAC_COMMON + (
-    "This variant starts `llama-server`, so on a Mac that is the Metal build of\n"
-    "llama.cpp: install one and put `llama-server` on PATH.\n"
-)
-
-MAC_ENGINE = MAC_COMMON + (
-    "This variant pins PolyStrata's own engine, and ROCm, CUDA and Level Zero do\n"
-    "not exist on macOS: there is no engine build for it here. Use one of the\n"
-    "llama.cpp packages on a Mac.\n"
+    "One archive covers every Mac, because the backend is not a choice there:\n"
+    "macOS has no ROCm, no CUDA and no Level Zero, and llama.cpp reaches the Apple\n"
+    "GPU through Metal. Install llama.cpp's `llama-server` (`brew install\n"
+    "llama.cpp`, or the `bin-macos-arm64` release zip) and put it on `PATH`;\n"
+    "easymoe plans the placement the same way it does everywhere else.\n"
 )
 
 
 def mac_doc(variant: dict) -> str:
-    body = MAC_VULKAN if variant["engine"] == "llama.cpp" else MAC_ENGINE
-    return doc(variant) + "\n" + body
-
+    return doc(variant) + "\n" + MAC_COMMON
 
 def build_macos(variant: dict, root: Path, dist: Path) -> Path:
-    """The macOS build: the same tree the Windows zip has, with a shell installer."""
+    """The macOS archive: one universal tree, the shell installer beside it."""
     package = f"stratamoe-{variant['slug']}"
-    top = f"{package}-{TABLE['version']}-macos"
+    top = f"stratamoe-{TABLE['version']}-macos"
     out = dist / f"{top}.tar.gz"
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp) / top
@@ -340,16 +325,26 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--no-mac", action="store_true", help="skip the macOS tarballs")
     args = ap.parse_args(argv)
 
-    variants = TABLE["variants"]
+    linux = TABLE["variants"]
+    windows = TABLE.get("windows") or []
+    macos = TABLE.get("macos")
     if args.list:
-        for v in variants:
-            print(f"stratamoe-{v['slug']:<16} {v['backend']:<7} {v['label']}")
+        for title, group in (("linux", linux), ("windows", windows),
+                             ("macos", [macos] if macos else [])):
+            print(f"{title}:")
+            for v in group:
+                print(f"  stratamoe-{v['slug']:<16} {v['backend']:<7} {v['label']}")
         return 0
-    wanted = [v for v in variants if not args.only or v["slug"] in args.only]
-    if args.only and len(wanted) != len(args.only):
-        names = ", ".join(v["slug"] for v in variants)
-        missing = set(args.only) - {v["slug"] for v in wanted}
-        raise SystemExit(f"no such variant: {', '.join(sorted(missing))}\nthe variants: {names}")
+    known = {v["slug"] for v in linux + windows} | ({macos["slug"]} if macos else set())
+    if args.only and not set(args.only) <= known:
+        raise SystemExit(f"no such variant: {', '.join(sorted(set(args.only) - known))}"
+                         f"\nthe variants: {', '.join(sorted(known))}")
+
+    def wanted(group: list) -> list:
+        return [v for v in group if not args.only or v["slug"] in args.only]
+
+    linux, windows = wanted(linux), wanted(windows)
+    macs = wanted([macos]) if macos else []
 
     for name in SOURCES:
         if not (REPO / name).is_file():
@@ -358,7 +353,7 @@ def main(argv: list[str]) -> int:
     dist = Path(args.dist)
     dist.mkdir(parents=True, exist_ok=True)
     built: list[Path] = []
-    for variant in wanted:
+    for variant in linux:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "root"
             stage(variant, root)
@@ -366,16 +361,21 @@ def main(argv: list[str]) -> int:
             if deb:
                 built.append(deb)
             built.append(build_tarball(variant, root, dist))
-            zipped = None if args.no_zip else build_zip(variant, root, dist)
-            if zipped:
-                built.append(zipped)
-            mac = None if args.no_mac else build_macos(variant, root, dist)
-            if mac:
-                built.append(mac)
-        formats = (["tar.gz"] + (["deb"] if deb else []) + (["zip"] if zipped else [])
-                   + (["macos"] if mac else []))
+        formats = ["tar.gz"] + (["deb"] if deb else [])
         print(f"  stratamoe-{variant['slug']:<16} {variant['label']:<28}"
               f"({', '.join(formats)})")
+    for variant in ([] if args.no_zip else windows):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            stage(variant, root)
+            built.append(build_zip(variant, root, dist))
+        print(f"  stratamoe-{variant['slug']:<16} {variant['label']:<28}(win64 zip)")
+    for variant in ([] if args.no_mac else macs):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            stage(variant, root)
+            built.append(build_macos(variant, root, dist))
+        print(f"  stratamoe-{variant['slug']:<16} {variant['label']:<28}(macos)")
     checksums(built, dist)
     print(f"\n{len(built)} files in {dist}  ·  SHA256SUMS written")
     if not shutil.which("dpkg-deb"):

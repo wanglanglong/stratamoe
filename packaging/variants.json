@@ -1,5 +1,5 @@
 {
-  "version": "0.3.0",
+  "version": "0.2.0",
   "homepage": "https://github.com/wanglanglong/stratamoe",
   "maintainer": "wanglanglong <wanglanglong@users.noreply.github.com>",
   "variants": [
@@ -41,7 +41,7 @@
       "blurb": "Intel Arc and Iris Xe through Vulkan, with llama.cpp doing the compute.",
       "requires": [
         "llama-server built with Vulkan on PATH",
-        "mesa's vulkan-intel (ANV) or the Windows Intel driver"
+        "mesa's vulkan-intel (ANV)"
       ],
       "env": {}
     },
@@ -84,5 +84,105 @@
       ],
       "env": {}
     }
-  ]
+  ],
+  "windows": [
+    {
+      "slug": "amd-rocm",
+      "vendor": "amd",
+      "backend": "hip",
+      "label": "AMD · ROCm (HIP) on Windows",
+      "engine": "llama.cpp",
+      "llama": "llama-b*-bin-win-rocm-*-x64.zip, or the older llama-b*-bin-win-hip-radeon-x64.zip",
+      "blurb": "llama.cpp's ROCm build, running on the card natively under Windows: HIP, no WSL.",
+      "requires": [
+        "llama-server.exe from llama.cpp's win-rocm (or older win-hip-radeon) x64 zip on PATH",
+        "the AMD HIP SDK runtime that build expects: AMD's installer, or the DLLs beside it",
+        "a RDNA2/RDNA3 card (RX 6000/7000): HIP on Windows has no Polaris or RX 5500 support"
+      ],
+      "env": {}
+    },
+    {
+      "slug": "amd-vulkan",
+      "vendor": "amd",
+      "backend": "vulkan",
+      "label": "AMD · Vulkan on Windows",
+      "engine": "llama.cpp",
+      "llama": "llama-b*-bin-win-vulkan-x64.zip",
+      "blurb": "llama.cpp's Vulkan build: works on every Radeon the Windows driver covers, including Polaris and the RX 5500.",
+      "requires": [
+        "llama-server.exe from llama.cpp's win-vulkan x64 zip on PATH",
+        "an AMD driver with Vulkan 1.2 or newer"
+      ],
+      "env": {}
+    },
+    {
+      "slug": "intel-vulkan",
+      "vendor": "intel",
+      "backend": "vulkan",
+      "label": "Intel · Vulkan on Windows",
+      "engine": "llama.cpp",
+      "llama": "llama-b*-bin-win-vulkan-x64.zip",
+      "blurb": "Intel Arc and Iris Xe through Vulkan on Windows, llama.cpp doing the compute.",
+      "requires": [
+        "llama-server.exe from llama.cpp's win-vulkan x64 zip on PATH",
+        "Intel's Arc or Iris Xe graphics driver"
+      ],
+      "env": {}
+    },
+    {
+      "slug": "intel-sycl",
+      "vendor": "intel",
+      "backend": "sycl",
+      "label": "Intel · Level Zero (SYCL) on Windows",
+      "engine": "llama.cpp",
+      "llama": "llama-b*-bin-win-sycl-x64.zip",
+      "blurb": "llama.cpp's SYCL build on Intel Arc through oneAPI Level Zero.",
+      "requires": [
+        "llama-server.exe from llama.cpp's win-sycl x64 zip on PATH",
+        "the Level Zero driver from Intel's Arc driver package (the oneAPI runtime ships in the zip)"
+      ],
+      "env": {}
+    },
+    {
+      "slug": "nvidia-vulkan",
+      "vendor": "nvidia",
+      "backend": "vulkan",
+      "label": "NVIDIA · Vulkan on Windows",
+      "engine": "llama.cpp",
+      "llama": "llama-b*-bin-win-vulkan-x64.zip",
+      "blurb": "NVIDIA through Vulkan on Windows: no CUDA runtime to match, just llama.cpp.",
+      "requires": [
+        "llama-server.exe from llama.cpp's win-vulkan x64 zip on PATH",
+        "the NVIDIA driver, 550 or newer"
+      ],
+      "env": {}
+    },
+    {
+      "slug": "nvidia-cuda",
+      "vendor": "nvidia",
+      "backend": "cuda",
+      "label": "NVIDIA · CUDA on Windows",
+      "engine": "llama.cpp",
+      "llama": "llama-b*-bin-win-cuda-12.4-x64.zip, plus the matching cudart-llama-bin-win-cuda-12.4-x64.zip",
+      "blurb": "llama.cpp's CUDA build: the fast path on a GeForce under Windows.",
+      "requires": [
+        "llama-server.exe from llama.cpp's win-cuda x64 zip on PATH, with the cudart DLL zip extracted alongside it",
+        "the NVIDIA driver that build was made for (the CUDA 12.4 build runs on any 55x+ driver)"
+      ],
+      "env": {}
+    }
+  ],
+  "macos": {
+    "slug": "macos",
+    "vendor": "apple",
+    "backend": "metal",
+    "label": "Apple · Metal (llama.cpp)",
+    "engine": "llama.cpp",
+    "blurb": "One archive for every Mac: llama.cpp's Metal build on the Apple GPU, placed by the bundled easymoe. Apple Silicon and Intel alike.",
+    "requires": [
+      "llama-server from llama.cpp's Metal build on PATH: `brew install llama.cpp`, or the bin-macos-arm64 release zip",
+      "Python 3.9 or newer -- `python3` from the Xcode command line tools is enough"
+    ],
+    "env": {}
+  }
 }
