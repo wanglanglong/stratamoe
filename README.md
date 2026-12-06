@@ -90,6 +90,28 @@ separate -- an engine install (`$STRATA_HOME`, default `~/strata`)
 for the `rocm`/`cuda`/`sycl` backends, a Vulkan `llama-server` on `PATH` for
 the `vulkan` ones.
 
+## Uninstall
+
+The package ships the script that undoes it:
+
+```sh
+stratamoe-uninstall            # the launcher, the docs and backend.json
+stratamoe-uninstall --purge    # ... and the settings, logs and chat history
+stratamoe-uninstall --models   # ... and the .gguf files
+stratamoe-uninstall -n         # say what it would remove, remove nothing
+```
+
+Your models are the expensive part, so they are not deleted by default: they
+are moved to `~/models`, which the launcher reads too, so reinstalling finds
+them again. A `.deb` is dpkg's, so the honest command there is
+`sudo apt remove stratamoe-nvidia-cuda` -- and `stratamoe-uninstall -y` run as
+root does exactly that, rescuing any `.gguf` you had put in `/usr/lib` first.
+On Windows, `powershell -ExecutionPolicy Bypass -File uninstall.ps1` takes the
+folder off `PATH` and removes it, with `-Models` and `-Purge` as above.
+
+The engine install is a separate product with its own installer, and is never
+touched by any of this.
+
 ## The menu
 
 `⏎` on a model opens its settings; `x` opens the engine screen; `h` lists the

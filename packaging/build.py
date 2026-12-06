@@ -33,6 +33,9 @@ REPO = HERE.parent
 SOURCES = ("stratamoe.py", "easymoe.py", "easymoe_core.py")
 # shipped inside every package: the folder a model goes in, and a note saying so
 MODELS_NOTE = REPO / "models" / "PUT-MODELS-HERE.txt"
+# the uninstaller: one POSIX script for the tarballs and the .deb, a .ps1 for
+# the zips, because dpkg and PowerShell need a different kind of goodbye
+UNINSTALL = REPO / "uninstall.sh"
 TABLE = json.loads((HERE / "variants.json").read_text(encoding="utf-8"))
 
 SHIM = """#!/bin/sh
@@ -65,7 +68,9 @@ install -d "$prefix/bin" "$prefix/lib" "$prefix/share"
 cp -a usr/lib/stratamoe "$prefix/lib/"
 cp -a usr/share/stratamoe "$prefix/share/"
 install -m 755 usr/bin/stratamoe "$prefix/bin/stratamoe"
+install -m 755 uninstall.sh "$prefix/bin/stratamoe-uninstall"
 echo "stratamoe installed: $prefix/bin/stratamoe"
+echo "to remove it again: $prefix/bin/stratamoe-uninstall --purge"
 """
 
 
@@ -99,7 +104,11 @@ def doc(variant: dict) -> str:
         f"`STRATAMOE_BACKEND=<name>` changes it for one run.\n\n"
         f"## What it needs\n\n{needs}\n\n"
         f"The full manual is the project README; `stratamoe doctor` in the menu\n"
-        f"(or `stratamoe --list`) says what this machine actually has.\n"
+        f"(or `stratamoe --list`) says what this machine actually has.\n\n"
+        f"## Removing it\n\n"
+        f"`stratamoe-uninstall` removes this install. Your `.gguf` files are moved\n"
+        f"to `~/models` rather than deleted; add `--models` to delete them and\n"
+        f"`--purge` to take the settings, logs and chat history with it.\n"
     )
 
 
@@ -116,6 +125,8 @@ def stage(variant: dict, root: Path) -> None:
     write(root / "usr/bin/stratamoe",
           SHIM.format(package=f"stratamoe-{variant['slug']}", label=variant["label"]),
           0o755)
+    write(root / "usr/bin/stratamoe-uninstall",
+          UNINSTALL.read_text(encoding="utf-8"), 0o755)
     write(root / "usr/share/stratamoe/backend.json", backend_file(variant))
     write(root / "usr/share/doc/stratamoe/README.md",
           (REPO / "README.md").read_text(encoding="utf-8"))
@@ -166,6 +177,7 @@ def build_tarball(variant: dict, root: Path, dist: Path) -> Path:
         tree = Path(tmp) / top
         shutil.copytree(root / "usr", tree / "usr")
         write(tree / "install.sh", INSTALL, 0o755)
+        write(tree / "uninstall.sh", UNINSTALL.read_text(encoding="utf-8"), 0o755)
         write(tree / "BACKEND.md", doc(variant))
         # one recursive add of the tree: walking it and adding every path as
         # well put each file in the tarball once per directory level above it
@@ -206,6 +218,41 @@ if (($current -split ";") -notcontains $dest) {{
 Write-Host "installed: $dest\\stratamoe.cmd"
 """
 
+UNINSTALL_PS1 = """# undo install.ps1: take the folder off PATH and remove the tree again
+param(
+    [string]$Prefix = "$env:LOCALAPPDATA\\stratamoe",
+    [switch]$Models,
+    [switch]$Purge
+)
+$ErrorActionPreference = "Stop"
+$dest = Join-Path $Prefix "@PACKAGE@"
+$models = Join-Path $dest "lib\\stratamoe\\models"
+$gguf = @(Get-ChildItem -Path $models -Filter *.gguf -ErrorAction SilentlyContinue)
+if ($gguf.Count -gt 0 -and -not $Models) {
+    Write-Host "these model files are inside the install:"
+    $gguf | ForEach-Object { Write-Host "  $($_.FullName)" }
+    Write-Host "move them somewhere else first, or rerun with -Models to delete them"
+    exit 1
+}
+$current = [Environment]::GetEnvironmentVariable("Path", "User")
+if ($current) {
+    $kept = $current -split ";" | Where-Object { $_ -and $_ -ne $dest }
+    [Environment]::SetEnvironmentVariable("Path", ($kept -join ";"), "User")
+}
+if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
+Write-Host "removed $dest (open a new terminal to see the PATH change)"
+if ($Purge) {
+    $state = @(
+        (Join-Path $HOME ".local\\share\\stratamoe"),
+        (Join-Path $HOME ".local\\share\\easymoe"),
+        (Join-Path $HOME ".config\\easymoe")
+    )
+    foreach ($d in $state) {
+        if (Test-Path $d) { Remove-Item -Recurse -Force $d; Write-Host "removed $d" }
+    }
+}
+"""
+
 WIN_COMMON = (
     "## Windows\n\n"
     "Unzip anywhere and run `stratamoe.cmd`, or run\n"
@@ -214,6 +261,10 @@ WIN_COMMON = (
     "There is no raw-mode menu on Windows (no `termios`), so the flags are the\n"
     "whole tool there: `stratamoe --list`, `--harnesses`, `--dry-run`,\n"
     "`--session serve --model NAME`, `--set KEY=VALUE`.\n\n"
+    "To undo `install.ps1`, run `powershell -ExecutionPolicy Bypass -File\n"
+    "uninstall.ps1`: it takes the folder off `PATH` and removes the tree, keeping\n"
+    "your `.gguf` files unless you pass `-Models`, and your settings unless you\n"
+    "pass `-Purge`.\n\n"
     "### The engine\n\n"
     "This zip pins `{backend}`, and it runs that backend through **llama.cpp**\n"
     "rather than through the strata engine. `strata-poly` is built for a POSIX\n"
@@ -244,6 +295,8 @@ def build_zip(variant: dict, root: Path, dist: Path) -> Path:
         write(tree / "stratamoe.cmd",
               WIN_SHIM.format(package=package, label=variant["label"]), 0o755)
         write(tree / "install.ps1", INSTALL_PS1.format(package=package))
+        write(tree / "uninstall.ps1",
+              UNINSTALL_PS1.replace("@PACKAGE@", package), 0o755)
         write(tree / "README.md", (REPO / "README.md").read_text(encoding="utf-8"))
         write(tree / "BACKEND.md", win_doc(variant))
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -274,7 +327,9 @@ export STRATAMOE_BACKEND_FILE
 exec python3 "$here/../lib/stratamoe/stratamoe.py" "$@"
 SHIM
 chmod 755 "$prefix/bin/stratamoe"
+install -m 755 "$here/uninstall.sh" "$prefix/bin/stratamoe-uninstall"
 echo "stratamoe installed: $prefix/bin/stratamoe"
+echo "to remove it again: $prefix/bin/stratamoe-uninstall --purge"
 """
 
 MAC_COMMON = (
@@ -303,6 +358,7 @@ def build_macos(variant: dict, root: Path, dist: Path) -> Path:
         shutil.copytree(root / "usr/lib/stratamoe", tree / "lib/stratamoe")
         shutil.copytree(root / "usr/share/stratamoe", tree / "share/stratamoe")
         write(tree / "install.sh", MAC_INSTALL.replace("@PACKAGE@", package), 0o755)
+        write(tree / "uninstall.sh", UNINSTALL.read_text(encoding="utf-8"), 0o755)
         write(tree / "README.md", (REPO / "README.md").read_text(encoding="utf-8"))
         write(tree / "BACKEND.md", mac_doc(variant))
         with tarfile.open(out, "w:gz") as tar:
@@ -351,7 +407,7 @@ def main(argv: list[str]) -> int:
     linux, windows = wanted(linux), wanted(windows)
     macs = wanted([macos]) if macos else []
 
-    for path in [REPO / name for name in SOURCES] + [MODELS_NOTE]:
+    for path in [REPO / name for name in SOURCES] + [MODELS_NOTE, UNINSTALL]:
         if not path.is_file():
             raise SystemExit(f"missing source: {path}")
 

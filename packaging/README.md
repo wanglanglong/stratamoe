@@ -61,6 +61,7 @@ Each zip carries a `stratamoe.cmd` that pins `STRATAMOE_BACKEND_FILE` to the
 stratamoe-nvidia-cuda-0.2.0-win64/
   stratamoe.cmd                      shim: sets the backend file, runs python
   install.ps1                        copy + PATH, for the current user
+  uninstall.ps1                      off PATH, then remove (keeps .gguf files)
   lib/stratamoe/                     the three .py files
   lib/stratamoe/models/              drop the .gguf in here
   share/stratamoe/backend.json        cuda, through llama.cpp
@@ -81,8 +82,9 @@ Metal `llama-server` (`brew install llama.cpp`, or the `bin-macos-arm64` release
 zip), on Apple Silicon and Intel alike.
 
 The tree is the Windows one with a POSIX `install.sh` in place of the `.cmd`
-(and no `readlink -f`, which BSD `readlink` does not have). The menu is a
-raw-mode terminal, so it works there unchanged.
+and `uninstall.sh` in place of the `.ps1` (and no `readlink -f`, which BSD
+`readlink` does not have). The menu is a raw-mode terminal, so it works there
+unchanged.
 
 ## Build
 
@@ -109,6 +111,7 @@ here is the same file on any machine.
 
 ```
 usr/bin/stratamoe                    shim: finds the library, exports the backend file
+usr/bin/stratamoe-uninstall          removes this install again
 usr/lib/stratamoe/stratamoe.py       the launcher
 usr/lib/stratamoe/easymoe.py         the menu and terminal reader it is built on
 usr/lib/stratamoe/easymoe_core.py    colours, the star field, the chat behind --url
