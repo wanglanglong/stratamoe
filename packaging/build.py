@@ -31,6 +31,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 SOURCES = ("stratamoe.py", "easymoe.py", "easymoe_core.py")
+# shipped inside every package: the folder a model goes in, and a note saying so
+MODELS_NOTE = REPO / "models" / "PUT-MODELS-HERE.txt"
 TABLE = json.loads((HERE / "variants.json").read_text(encoding="utf-8"))
 
 SHIM = """#!/bin/sh
@@ -109,6 +111,8 @@ def stage(variant: dict, root: Path) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPO / name, target)
         target.chmod(0o755)
+    write(lib / "models" / MODELS_NOTE.name,
+          MODELS_NOTE.read_text(encoding="utf-8"))
     write(root / "usr/bin/stratamoe",
           SHIM.format(package=f"stratamoe-{variant['slug']}", label=variant["label"]),
           0o755)
@@ -347,9 +351,9 @@ def main(argv: list[str]) -> int:
     linux, windows = wanted(linux), wanted(windows)
     macs = wanted([macos]) if macos else []
 
-    for name in SOURCES:
-        if not (REPO / name).is_file():
-            raise SystemExit(f"missing source: {REPO / name}")
+    for path in [REPO / name for name in SOURCES] + [MODELS_NOTE]:
+        if not path.is_file():
+            raise SystemExit(f"missing source: {path}")
 
     dist = Path(args.dist)
     dist.mkdir(parents=True, exist_ok=True)

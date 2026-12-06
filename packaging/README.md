@@ -21,6 +21,11 @@ which the bundled easymoe plans and starts:
 | `stratamoe-nvidia-vulkan` | NVIDIA | `vulkan` | llama.cpp through the bundled easymoe |
 | `stratamoe-nvidia-cuda` | NVIDIA | `cuda` | `strata-poly` (CUDA) |
 
+Every package also carries an empty `models/` folder beside the launcher
+(`lib/stratamoe/models`): put your `.gguf` files there and `stratamoe --list`
+finds them, which is the whole setup. A `.deb` installs it under `/usr/lib`,
+where root owns it; use a `PREFIX=~/.local` tarball install to keep it yours.
+
 The launcher reads `share/stratamoe/backend.json` (written by the package), and
 `$STRATAMOE_BACKEND` or `--backend` override it for one run. What each backend
 actually needs is in the `requires` list in [`variants.json`](variants.json) and
@@ -57,6 +62,7 @@ stratamoe-nvidia-cuda-0.2.0-win64/
   stratamoe.cmd                      shim: sets the backend file, runs python
   install.ps1                        copy + PATH, for the current user
   lib/stratamoe/                     the three .py files
+  lib/stratamoe/models/              drop the .gguf in here
   share/stratamoe/backend.json        cuda, through llama.cpp
   BACKEND.md                         what this variant needs, on Windows too
   README.md
@@ -106,6 +112,7 @@ usr/bin/stratamoe                    shim: finds the library, exports the backen
 usr/lib/stratamoe/stratamoe.py       the launcher
 usr/lib/stratamoe/easymoe.py         the menu and terminal reader it is built on
 usr/lib/stratamoe/easymoe_core.py    colours, the star field, the chat behind --url
+usr/lib/stratamoe/models/            where the .gguf files go
 usr/share/stratamoe/backend.json     which backend and engine this package starts
 usr/share/doc/stratamoe/             the README, and BACKEND.md for this variant
 ```

@@ -11,10 +11,11 @@ chose, so a tool call is no longer cut off at pi's 16k default), `chat` or
 `--url`), or `serve` (the OpenAI/Anthropic API left up).
 
 The models are the ones the engine's setup installed -- every
-`terminal/strata-*.json` beside its own configs -- plus every GGUF under
-`~/models` (and under `$STRATAMOE_MODELS`, a `:`-separated list), split sets
-counted once, biggest first. A GGUF in `~/models` has no config of its own, so
-one is built for it from an installed model: same engine, same library dirs,
+`terminal/strata-*.json` beside its own configs -- plus every GGUF in the
+`models/` folder beside this file (and under `$STRATAMOE_MODELS`, a
+`:`-separated list), split sets counted once, biggest first. A GGUF in
+`models/` has no config of its own, so one is built for it from an installed
+model: same engine, same library dirs,
 same tuned KV and speculation flags, plus the file itself. The expert profile is
 left out, because it is a measurement of the quant it was written for. A start
 writes a copy of the chosen model's config under
@@ -93,7 +94,11 @@ SERVER = TERMINAL / "serve" / "server.py"
 ENV_SH = ROOT / "env-amd.sh"
 VERSION = "0.2.0"
 VENV_PY = TERMINAL / ".venv" / "bin" / "python"
-EASYMOE = Path(__file__).resolve().with_name("easymoe.py")
+# The folder this copy was installed into. `models/` below it is where a GGUF
+# goes, so setting up is: unpack, drop the file in, run stratamoe.
+INSTALL = Path(__file__).resolve().parent
+MODELS = INSTALL / "models"
+EASYMOE = INSTALL / "easymoe.py"
 PI_CONFIG = HOME / ".pi" / "agent" / "models.json"
 STATE = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local" / "share") / "stratamoe"
 CONFIG_PATH = STATE / "config.json"
@@ -288,7 +293,8 @@ def backend_label() -> str:
 # ---------------------------------------------------------------- the engine
 
 def model_dirs() -> list[Path]:
-    """The folders searched for plain GGUFs: `$STRATAMOE_MODELS`, then ~/models.
+    """The folders searched for plain GGUFs: `$STRATAMOE_MODELS`, then this
+    install's own `models/`, then `~/models` for a setup made before it.
 
     The engine's own install is scanned separately, through the configs its
     setup wrote; these are the files that have no config yet.
@@ -297,12 +303,30 @@ def model_dirs() -> list[Path]:
     for piece in (os.environ.get("STRATAMOE_MODELS") or "").split(os.pathsep):
         if piece.strip():
             dirs.append(Path(piece.strip()).expanduser())
+    dirs.append(MODELS)
     dirs.append(HOME / "models")
     out: list[Path] = []
     for d in dirs:
         if d.is_dir() and d not in out:
             out.append(d)
     return out
+
+
+def models_dir() -> Path:
+    """Where a new GGUF goes, creating the folder when it is not there yet.
+
+    `models/` beside the launcher is the one place, so a package that was just
+    unpacked needs no setup at all. A system-wide install (`/usr/lib/stratamoe`)
+    belongs to root, so there the writable fallback is `~/models`.
+    """
+    for candidate in (MODELS, HOME / "models"):
+        try:
+            candidate.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            continue
+        if os.access(candidate, os.W_OK):
+            return candidate
+    return MODELS
 
 
 def _meta_int(meta: dict, suffix: str) -> int | None:
@@ -1755,7 +1779,8 @@ def direct(models: list[dict], saved: dict, args) -> int:
     if model is None and not args.attach:
         raise SystemExit(me.c("31", "stratamoe: no model found.")
                          + "\n  install one with the engine's own installer"
-                         + "\n  or put a GGUF in ~/models (or $STRATAMOE_MODELS)")
+                         + f"\n  or put a GGUF in {menu.short_path(str(models_dir()))}"
+                         + " (or $STRATAMOE_MODELS)")
     settings = defaults(model or {}, saved)
     # an explicit flag wins over both the saved settings and the model's own
     for key, value in (("ctx", args.ctx), ("max", args.max), ("threads", args.threads),
@@ -1819,6 +1844,7 @@ def main(argv: list[str]) -> int:
         return me.cmd_harnesses(argparse.Namespace(port=int(args.port or 8080)))
     ensure_card_access(list(argv))
 
+    where = models_dir()
     models = engine_models()
     if not TERMINAL.is_dir() and backend_engine() != "llama.cpp":
         raise SystemExit(me.c("31", f"stratamoe: no engine install at {ROOT}.")
@@ -1827,7 +1853,8 @@ def main(argv: list[str]) -> int:
                            " (--backend metal on a Mac)")
     if args.list:
         if not models:
-            print(f"no engine model installed under {TERMINAL}")
+            print(f"no engine model installed under {TERMINAL}",
+                  f"and no .gguf in {menu.short_path(str(where))}")
             return 1
         for m in models:
             where = (m["config_path"].name if m.get("config_path")
@@ -1844,7 +1871,7 @@ def main(argv: list[str]) -> int:
             and menu.HAS_RAW_TTY):
         if not models:
             print("stratamoe: no model found yet. Install one with the engine's installer,"
-                  " or put a GGUF in ~/models", file=sys.stderr)
+                  f" or put a GGUF in {menu.short_path(str(where))}", file=sys.stderr)
             return 1
         return UI(models, saved).run()
     if not flags_given and not menu.HAS_RAW_TTY:

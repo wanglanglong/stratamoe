@@ -1,0 +1,7 @@
+Put your .gguf model files in this folder.
+
+stratamoe lists every .gguf it finds here, one row per model (a split model
+keeps all its parts in the same folder and shows up once). Nothing else to set
+up: drop the file in, run `stratamoe`, and pick it from the menu.
+
+`stratamoe --list` prints what it found, and the folder it is reading.

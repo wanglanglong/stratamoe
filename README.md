@@ -15,7 +15,7 @@ key away, and a reply ceiling that is not pi's 16k default.
     Qwen4-35B-A3B-UD-Q2_K_XL                       25.8 GB  qwen4exp
   ▸ Qwen4-35B-A3B UD-IQ2_XS                        22.8 GB  qwen4exp
     Qwen4-35B-A3B-UD-IQ1_S                         19.8 GB  qwen4exp
-  3 from ~/models · their config is built here
+  3 from models/ · their config is built here
 ```
 
 **Why it exists.** pi caps every request at its model entry's `maxTokens`, and
@@ -48,7 +48,12 @@ sudo dpkg -i dist/stratamoe-amd-rocm_0.2.0_all.deb
 ./install.sh                               # PREFIX=~/.local ./install.sh
 ```
 
-On Windows each variant is a `.zip`: unzip it and run `stratamoe.cmd`, or
+Then drop the `.gguf` in the install's `models/` folder and run `stratamoe`:
+that is the whole setup. `PREFIX=~/.local` keeps that folder yours; after a
+`dpkg -i` it belongs to root, so `~/models` is read as well there.
+
+On Windows each variant is a `.zip`: unzip it, put the `.gguf` in
+`lib\stratamoe\models`, and run `stratamoe.cmd` -- or
 `powershell -ExecutionPolicy Bypass -File install.ps1` to put it on your PATH.
 The same six names exist there, and each one really is that backend: the zips
 pin the **llama.cpp** build for it — `win-cuda`, `win-rocm` (`win-hip-radeon` on
@@ -129,11 +134,16 @@ the chat* only reserves what the conversation has reached.
 
 ## Where the models come from
 
-Every `terminal/strata-*.json` the engine's setup wrote, plus every GGUF under
-`~/models` (and `$STRATAMOE_MODELS`, `:`-separated), a split set counted once,
-biggest first.
+Every `terminal/strata-*.json` the engine's setup wrote, plus every GGUF in the
+install's own `models/` folder -- the one beside `stratamoe.py`, so
+`/usr/local/lib/stratamoe/models` after `install.sh`, and
+`lib\stratamoe\models` in the Windows zip (plus `$STRATAMOE_MODELS`,
+`:`-separated, for a folder somewhere else), a split set counted once, biggest
+first. That folder is the whole setup: drop a `.gguf` in, run `stratamoe`, pick
+it. `models/` is created at startup if it is missing, and `stratamoe --list`
+prints the folder it read.
 
-A GGUF in `~/models` has no config of its own, so one is built for it from an
+A GGUF in `models/` has no config of its own, so one is built for it from an
 installed model: the same engine, library dirs and backend, and the flags this
 card was measured with (the KV format, `--kv-whole`). The expert profile is left
 out on purpose -- it is a list of which experts *that* quant used -- and the
