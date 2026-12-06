@@ -42,10 +42,20 @@ import shutil
 import signal
 import subprocess
 import sys
-import termios
 import textwrap
-import tty
 from pathlib import Path
+
+# Windows has neither module, and the menu is raw mode: rather than fail on the
+# import, the launchers say so and fall back to their one-shot flags.
+try:
+    import termios
+    import tty
+except ImportError:                     # not a POSIX box
+    termios = None                      # type: ignore[assignment]
+    tty = None                          # type: ignore[assignment]
+    HAS_RAW_TTY = False
+else:
+    HAS_RAW_TTY = True
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import easymoe_core as me  # noqa: E402  (same directory, single-file tool)
@@ -261,6 +271,11 @@ class Term:
         self._old_winch = None
 
     def enter(self) -> None:
+        if not HAS_RAW_TTY:
+            raise SystemExit(
+                "  the menu needs a POSIX terminal (termios). On Windows use the\n"
+                "  flags instead: stratamoe --list, --harnesses, --dry-run,\n"
+                "  --session serve --model NAME")
         self.saved = termios.tcgetattr(self.fd)
         tty.setraw(self.fd)
         try:
@@ -283,7 +298,7 @@ class Term:
             except (ValueError, OSError):
                 pass
             self._old_winch = None
-        if self.saved is not None:
+        if HAS_RAW_TTY and self.saved is not None:
             termios.tcsetattr(self.fd, termios.TCSADRAIN, self.saved)
             self.saved = None
 

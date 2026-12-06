@@ -40,11 +40,25 @@ A package pins the launcher to one GPU vendor and one backend:
 | `stratamoe-nvidia-cuda` | NVIDIA | PolyStrata `strata-poly`, CUDA |
 
 ```sh
-python3 packaging/build.py                 # dist/: a .deb and a .tar.gz per variant
-sudo dpkg -i dist/stratamoe-amd-rocm_0.1.0_all.deb
+python3 packaging/build.py                 # dist/: a .deb, a .tar.gz and a .zip per variant
+sudo dpkg -i dist/stratamoe-amd-rocm_0.3.0_all.deb
 # or, anywhere else:
 ./install.sh                               # PREFIX=~/.local ./install.sh
 ```
+
+On Windows each variant is a `.zip`: unzip it and run `stratamoe.cmd`, or
+`powershell -ExecutionPolicy Bypass -File install.ps1` to put it on your PATH.
+Windows has no `termios`, so there is no raw-mode menu there — the flags are the
+whole tool (`--list`, `--harnesses`, `--dry-run`, `--session serve --model
+NAME`, `--set KEY=VALUE`) — and only the Vulkan zips can start an engine, since
+the `hip`/`cuda`/`sycl` start path is a POSIX install (`venv/bin/python`,
+`env-amd.sh`, the `render` group). Those want WSL with the Linux package.
+
+On macOS each variant is a `-macos.tar.gz`: unpack it and run `./install.sh`.
+The menu works there as it does on Linux — same raw-mode terminal, `python3`
+from Homebrew or the system — and the `vulkan` packages start `llama-server`,
+which on a Mac is the Metal build of llama.cpp. ROCm, CUDA and Level Zero have
+no macOS build, so the `hip`/`cuda`/`sycl` archives say that in `BACKEND.md`.
 
 Building them is in [`packaging/README.md`](packaging/README.md); what each
 variant needs is in [`packaging/variants.json`](packaging/variants.json) and in
@@ -65,15 +79,15 @@ the `vulkan` ones.
 
 ## The menu
 
-`⏎` on a model opens its settings; `x` opens the engine screen; `p` prints the
-whole argv a start would use; `d` is the doctor (what is installed, which
-tokenizer, what is answering on the port, the last log lines); `a` asks one
-question and quits; `esc` goes back.
+`⏎` on a model opens its settings; `x` opens the engine screen; `h` lists the
+harnesses; `p` prints the whole argv a start would use; `d` is the doctor (what
+is installed, which tokenizer, what is answering on the port, the last log
+lines); `a` asks one question and quits; `esc` goes back.
 
 **Settings** -- context, reply ceiling, temperature, threads, port, session
-(`pi`, `chat`, `files`, `serve`), the `files` sandbox (`work dir`, `max steps`,
-`approvals`), and the server's own switches (`idle unload`, `lazy load`,
-`api monitor`, `strict model`, `offline`).
+(`pi`, `chat`, `files`, `serve`, `harness`), the harness it hands over to, the
+`files` sandbox (`work dir`, `max steps`, `approvals`), and the server's own
+switches (`idle unload`, `lazy load`, `api monitor`, `strict model`, `offline`).
 
 **Engine screen** (`x`) -- the knobs PolyStrata's tuning lives in: the KV
 format, whole-window KV, the speculative `window` and its `lookup`, `expert
@@ -130,6 +144,43 @@ start `serve/server.py` with PolyStrata's environment (`env-amd.sh`, the
 `easymoe serve` on the same port instead, which plans `-ngl`, the experts left
 in RAM and DirectIO, and keeps llama-server up: the sessions, `--attach` and the
 OpenAI endpoint are identical.
+
+## Harnesses
+
+`session harness` starts the engine and hands the terminal to an agent, with
+the endpoint in its environment or its config — the agent's own tool loop,
+permissions and UI are untouched. `h` in the menu lists them, `⏎` starts the
+engine with the one you picked, and `stratamoe --harnesses` prints the same
+list, grouped by what a start can actually do with each:
+
+| kind | what it means | which ones |
+|---|---|---|
+| `cli` | started against this endpoint | claude, codex, opencode, pi, hermes, omp, aider, qwen, goose, openhands, custom |
+| `manual` | set the endpoint in its own settings | gemini, dsh, cursor, cline, zed, t3code, orca, openclaw, amp |
+| `sdk` | a library: the snippet is the harness | claude-sdk, openai-agents, google-adk, ms-agent, pydantic-ai, langgraph, deepagents, crewai, mastra, smolagents, vercel-ai, agentcore, omnigent |
+
+```sh
+stratamoe --harnesses                         # who is installed, and how each connects
+stratamoe --session harness --harness qwen    # start the engine, hand over
+stratamoe --set harness=aider --session harness
+```
+
+For a `cli` one the endpoint arrives as the variables that tool documents
+(`$OPENAI_BASE_URL`+`$OPENAI_MODEL` for Qwen Code, `--openai-api-base` for
+Aider, `$ANTHROPIC_BASE_URL` for Claude Code, `$LLM_BASE_URL` for OpenHands,
+`$OPENAI_HOST` for Goose) or as one provider block written into its config
+(OpenCode, Codex, Pi, Oh My Pi, Hermes). Configs are backed up before the first
+change and the file is left alone once the entry is there.
+
+A `manual` or `sdk` harness cannot be launched from a terminal menu, so
+`stratamoe --session harness --harness openai-agents` prints the endpoint and a
+runnable snippet instead of pretending. Gemini CLI is the one that cannot work
+at all: it only speaks the Gemini API, so it needs a Gemini-format proxy in
+front of this server.
+
+Expect less than you would get from a frontier model: a 20 GB model at 20 tok/s
+is a poor driver for an agent that reads ten files before its first edit. It is
+free and local, and the placement underneath is the one the chat uses.
 
 ## Measured here
 

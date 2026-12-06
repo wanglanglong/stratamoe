@@ -36,6 +36,8 @@ question and quit.
     stratamoe --list           print the installed models, then exit
     stratamoe --session pi --model qwen4 --max 32768
     stratamoe --attach http://127.0.0.1:8080 --session chat --ask "hi"
+    stratamoe --harnesses               # the agents it knows, and how each connects
+    stratamoe --session harness --harness qwen   # start the engine, hand over
     stratamoe --set idle=900 --set kv=q4_0 --dry-run
 
 `max tokens` is the reply ceiling: 32768 by default, 0 for "whatever the
@@ -69,7 +71,7 @@ ROOT = Path(os.environ.get("POLYSTRATA_HOME") or HOME / "polystrata").expanduser
 TERMINAL = ROOT / "terminal"
 SERVER = TERMINAL / "serve" / "server.py"
 ENV_SH = ROOT / "env-amd.sh"
-VERSION = "0.1.0"
+VERSION = "0.3.0"
 VENV_PY = TERMINAL / ".venv" / "bin" / "python"
 EASYMOE = Path(__file__).resolve().with_name("easymoe.py")
 PI_CONFIG = HOME / ".pi" / "agent" / "models.json"
@@ -105,13 +107,42 @@ CTX_CHOICES = [8192, 16384, 32768, 65536]
 CTX_LADDER = [8192, 16384, 32768, 65536, 131072, 262144, 524288]
 _CTX_INFO: dict[str, tuple[int, float]] = {}
 MAX_CHOICES = [0, 8192, 16384, 32768, 49152, 65536]
-SESSION_CHOICES = ["pi", "chat", "files", "serve"]
+SESSION_CHOICES = ["pi", "chat", "files", "serve", "harness"]
 SESSION_HELP = {
     "pi": "coding agent, reply ceiling above 16k",
     "chat": "easymoe's terminal chat",
     "files": "chat + ls/read/grep/write/run here",
     "serve": "leave the API up",
+    "harness": "start the API, hand over",
 }
+DEFAULT_HARNESS = "claude"
+
+
+def harness_label(name: str) -> str:
+    spec = me.harness_spec(name)
+    return spec.get("label") or name or DEFAULT_HARNESS
+
+
+def harness_note(name: str, session: str = "") -> str:
+    """What picking this one would do, said in the row itself.
+
+    A harness that cannot be started from here says so: no point in handing a
+    GUI the terminal it does not read.
+    """
+    spec = me.harness_spec(name)
+    if not spec:
+        return "unknown: --harnesses lists them"
+    kind = spec.get("kind", "cli")
+    if kind == "sdk":
+        return "a snippet: ⏎ prints how to point it here"
+    if kind == "manual":
+        return "set the endpoint in its own settings"
+    command = spec.get("command") or []
+    if command and not (shutil.which(command[0])
+                        or Path(command[0]).expanduser().is_file()):
+        return f"{command[0]} is not on PATH"
+    return ("starts it against this endpoint" if session == "harness"
+            else "used when session is harness")
 IDLE_CHOICES = [0, 300, 900, 1800, 3600]
 KV_CHOICES = ["q8_0", "fp16", "q4_0"]
 WINDOW_CHOICES = [1, 4, 8, 12, 16]
@@ -613,6 +644,8 @@ def ensure_card_access(argv: list[str]) -> None:
     """HIP opens /dev/kfd, which is root:render. A login shell that predates
     the usermod still carries its old groups; `sg render` fixes that for this
     process tree without asking for a password or a new login."""
+    if os.name != "posix":
+        return                      # no /dev/kfd, no `sg`: nothing to re-exec into
     if backend_name() not in ("auto", "hip"):
         return                      # CUDA, Level Zero and Vulkan need no /dev/kfd
     kfd = Path("/dev/kfd")
@@ -670,6 +703,13 @@ def engine_argv(model: dict, settings: dict) -> list[str]:
 
 
 def start_engine(model: dict, settings: dict) -> subprocess.Popen:
+    if os.name != "posix" and BACKENDS[backend_name()]["engine"] != "llama.cpp":
+        # the strata-poly start is written for a POSIX install: venv/bin/python,
+        # env-amd.sh, the render group. Say that instead of half-starting it.
+        raise SystemExit(me.c("31", "stratamoe: the strata-poly backends start from a "
+                              "POSIX install.")
+                         + "\n  Windows: --backend vulkan (llama-server.exe), or run"
+                           " the engine under WSL")
     argv = engine_argv(model, settings)
     env = dict(os.environ, POLYSTRATA_HOME=str(ROOT), **BACKENDS[backend_name()]["env"])
     log = log_path(model, settings)
@@ -809,6 +849,7 @@ def run_session(model: dict, settings: dict, attach_to: str | None = None,
             shown = dict(settings)
             if int(live.get("max_context") or 0) > 0:
                 shown["ctx"] = int(live["max_context"])
+            shown["served"] = str(live.get("model") or "")
             _card(model, shown, base, engine=str(live.get("model") or "another engine"))
         else:
             shown = dict(settings)
@@ -868,11 +909,66 @@ def _card(model: dict, settings: dict, base: str, engine: str | None = None) -> 
     sys.stdout.flush()
 
 
+def _harness_session(settings: dict, base: str, model: dict, model_id: str,
+                     attached: bool) -> int:
+    """Hand the terminal to an agent, pointed at the server that just came up.
+
+    The endpoint is the only thing we own here: the agent's own tool loop,
+    permissions and UI are untouched, which is the point. A harness that
+    cannot take a base URL (a GUI, an editor) or is a library gets the address
+    and the block that goes in its settings instead of a fake launch.
+    """
+    name = str(settings.get("harness") or DEFAULT_HARNESS)
+    spec = me.harness_spec(name)
+    if not spec:
+        raise SystemExit(me.c("31", f"stratamoe: no harness named {name!r}.")
+                         + "\n  stratamoe --harnesses lists them")
+    url = base.rstrip("/") + "/v1"
+    ctx = int(settings["ctx"])
+    if spec.get("kind") in ("sdk", "manual"):
+        print(me.harness_pointer(name, url, model_id, ctx), flush=True)
+        if attached:
+            return 0
+        print("  " + me.c("2", "press enter to stop the engine"), flush=True)
+        try:
+            sys.stdin.readline()
+        except (KeyboardInterrupt, OSError):
+            pass
+        return 0
+    command = me.harness_command(name, str(settings.get("harness_cmd") or "") or None)
+    binary = shutil.which(command[0]) if command else None
+    if not binary:
+        wanted = command[0] if command else name
+        raise SystemExit(me.c("31", f"stratamoe: {wanted} is not on PATH.")
+                         + "\n  h in the menu lists what is installed"
+                         + "\n  session `chat` or `files` uses easymoe's own chat instead")
+    try:
+        env, extra, notes = me.prepare_harness(name, url, model_id, ctx)
+    except me.HarnessNeedsConfig as exc:
+        print("  " + me.c("33", str(exc)), flush=True)
+        return 0
+    argv = [binary] + command[1:] + extra
+    print()
+    print("  " + me.c("1", spec.get("label") or name) + "  →  " + base
+          + me.c("2", f"   model {model_id}"))
+    for note in notes:
+        print("  " + me.c("2", note))
+    print()
+    print("  " + me.c("2", " ".join(shlex.quote(a) for a in argv)), flush=True)
+    try:
+        return subprocess.run(argv, env={**os.environ, **env}).returncode
+    except KeyboardInterrupt:
+        return 130
+
+
 def _session(model: dict, settings: dict, base: str, ask: str | None,
              proc: subprocess.Popen | None, attached: bool) -> int:
     session = settings["session"]
     ceiling = int(settings["max"])
     sample = f"{float(settings['temp']):.2f}"
+    model_id = str(settings.get("served") or model.get("name") or me.ALIAS)
+    if session == "harness":
+        return _harness_session(settings, base, model, model_id, attached)
     if session == "serve":
         if attached:
             return 0
@@ -930,6 +1026,7 @@ def defaults(model: dict, saved: dict) -> dict:
         "threads": int(model.get("threads") or max(1, (os.cpu_count() or 4) * 7 // 10)),
         "port": int(model.get("port") or 8080),
         "session": "pi",
+        "harness": DEFAULT_HARNESS,
         "dir": "",
         "max_steps": 12,
         "yolo": False,
@@ -962,6 +1059,8 @@ def defaults(model: dict, saved: dict) -> dict:
             out[key] = saved[key]
     if saved.get("session") in SESSION_CHOICES:
         out["session"] = saved["session"]
+    if saved.get("harness") in me.HARNESSES:
+        out["harness"] = saved["harness"]
     if saved.get("kv") in KV_CHOICES:
         out["kv"] = saved["kv"]
     if isinstance(saved.get("dir"), str):
@@ -1019,6 +1118,8 @@ class UI:
              f"CPU threads for the experts · {os.cpu_count() or 16} cores", "number"),
             ("port", str(s["port"]), "127.0.0.1", "number"),
             ("session", s["session"], SESSION_HELP[s["session"]], "choice"),
+            ("harness", harness_label(s.get("harness") or DEFAULT_HARNESS),
+             harness_note(s.get("harness") or DEFAULT_HARNESS, s["session"]), "choice"),
             ("work dir", menu.short_path(work or str(Path.cwd())), work_note, "text"),
             ("max steps", str(s["max_steps"]), "tool calls per question", "number"),
             ("approvals", "auto (no prompts)" if s["yolo"] else "ask first",
@@ -1086,6 +1187,9 @@ class UI:
         elif name == "session":
             i = SESSION_CHOICES.index(s["session"])
             s["session"] = SESSION_CHOICES[(i + delta) % len(SESSION_CHOICES)]
+        elif name == "harness":
+            keys = list(me.HARNESSES)
+            s["harness"] = self._cycle(keys, s.get("harness") or DEFAULT_HARNESS, delta)
         elif name == "max steps":
             s["max_steps"] = max(1, min(64, s["max_steps"] + delta))
         elif name == "idle unload":
@@ -1142,6 +1246,17 @@ class UI:
                 return
             s["dir"] = text
             return
+        if name == "harness":
+            # 33 of them: typing the name beats scrolling to it
+            text = self.prompt("harness · a name from --harnesses",
+                               s.get("harness") or DEFAULT_HARNESS)
+            if text is None:
+                return
+            if text not in me.HARNESSES:
+                self.notice = f"no harness named {text!r}: h lists them"
+                return
+            s["harness"] = text
+            return
         if name == "temperature":
             text = self.prompt("temperature · 0.00-1.50", f"{s['temp']:.2f}")
             if text is None:
@@ -1172,7 +1287,8 @@ class UI:
     # -- drawing -------------------------------------------------------
     def frame(self) -> list[str]:
         return {"models": self.frame_models, "settings": self.frame_settings,
-                "engine": self.frame_engine, "doctor": self.frame_doctor}[self.screen]()
+                "engine": self.frame_engine, "doctor": self.frame_doctor,
+                "harness": self.frame_harness}[self.screen]()
 
     def header(self, compact: bool = False) -> list[str]:
         cols, _ = shutil.get_terminal_size((80, 24))
@@ -1198,7 +1314,9 @@ class UI:
     def frame_models(self) -> list[str]:
         cols, rows = shutil.get_terminal_size((80, 24))
         out = self.header()
-        if cols >= 62:
+        if cols >= 74:
+            hint = f"   {len(self.models)} installed   ↑↓ ⏎   h harnesses   d doctor   q"
+        elif cols >= 62:
             hint = f"   {len(self.models)} installed   ↑↓ ⏎   d doctor   q"
         else:
             hint = f"   {len(self.models)} installed   ↑↓ ⏎  q"
@@ -1277,6 +1395,46 @@ class UI:
     def frame_engine(self) -> list[str]:
         hint = "↑↓ move  ←→ value  e edit  ⏎ start  p plan  esc back"
         return self.frame_rows("engine", self.engine_rows(), self.set_sel, hint)
+
+    def harness_rows(self) -> list[tuple[str, str, str, str]]:
+        """(key, label, state, how) for every harness the engine knows."""
+        out: list[tuple[str, str, str, str]] = []
+        for key, spec in me.HARNESSES.items():
+            kind = spec.get("kind", "cli")
+            if kind == "sdk":
+                state = "snippet"
+            elif kind == "manual":
+                state = "set it up yourself"
+            else:
+                command = me.harness_command(key)
+                found = bool(command) and bool(shutil.which(command[0]))
+                state = "installed" if found else "not on PATH"
+            out.append((key, spec.get("label") or key, state, spec.get("how") or ""))
+        return out
+
+    def frame_harness(self) -> list[str]:
+        cols, rows = shutil.get_terminal_size((80, 24))
+        entries = self.harness_rows()
+        out = self.header(compact=True)
+        out.append("  " + me.c("1", "harnesses")
+                   + me.c("2", menu.fit(f"   {len(entries)} known · ⏎ start with one",
+                                        max(20, cols - 14))))
+        out.append("")
+        height = max(4, rows - 9)
+        start = max(0, min(self.set_sel - height // 2, len(entries) - height))
+        for i in range(start, min(len(entries), start + height)):
+            key, label, state, _how = entries[i]
+            line = f"{menu.fit(key, 15)} {menu.fit(label, 26)} {state}"
+            out.append("  " + (me.c("36", "▸ " + line) if i == self.set_sel
+                              else "  " + line))
+        if len(entries) > height:
+            out.append("  " + me.c("2", f"{self.set_sel + 1} of {len(entries)}"))
+        chosen = entries[self.set_sel] if entries else ("", "", "", "")
+        out.append("")
+        out.append("  " + me.c("2", menu.fit(chosen[3], max(20, cols - 4))))
+        out.append("  " + me.c("2", menu.fit("⏎ start the engine and hand over   esc back",
+                                            max(20, cols - 4))))
+        return out
 
     def frame_doctor(self) -> list[str]:
         """What is installed, what a start would use, and what is answering now."""
@@ -1366,7 +1524,7 @@ class UI:
 
     def ask_once(self) -> None:
         """One question, the answer, back to the menu: `--ask`, from a menu."""
-        if self.s["session"] == "serve":
+        if self.s["session"] in ("serve", "harness"):
             self.notice = "ask needs a chat session: set session to chat or files"
             return
         question = self.prompt("ask once, then exit", "")
@@ -1422,10 +1580,27 @@ class UI:
                     elif key == "d":
                         self.notice = ""
                         self.screen = "doctor"
+                    elif key == "h":
+                        self.notice = ""
+                        self.set_sel = 0
+                        self.screen = "harness"
                     elif key == "enter":
                         self.select_settings()
                 elif self.screen == "doctor":
                     if key in ("esc", "enter", "d"):
+                        self.screen = "models"
+                elif self.screen == "harness":
+                    total = max(1, len(me.HARNESSES))
+                    if key == "up":
+                        self.set_sel = (self.set_sel - 1) % total
+                    elif key == "down":
+                        self.set_sel = (self.set_sel + 1) % total
+                    elif key == "enter":
+                        # picking one is the whole point: set the session and start
+                        self.s["harness"] = list(me.HARNESSES)[self.set_sel]
+                        self.s["session"] = "harness"
+                        self.launch()
+                    elif key == "esc":
                         self.screen = "models"
                 elif self.screen == "engine":
                     if key == "up":
@@ -1538,7 +1713,8 @@ def direct(models: list[dict], saved: dict, args) -> int:
     settings = defaults(model or {}, saved)
     # an explicit flag wins over both the saved settings and the model's own
     for key, value in (("ctx", args.ctx), ("max", args.max), ("threads", args.threads),
-                       ("port", args.port), ("temp", args.temp), ("session", args.session)):
+                       ("port", args.port), ("temp", args.temp), ("session", args.session),
+                       ("harness", args.harness)):
         if value is not None:
             settings[key] = value
     apply_set(settings, args.set or [])
@@ -1567,6 +1743,12 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--list", action="store_true", help="print the installed models, then exit")
     ap.add_argument("--model", help="part of an installed model's name")
     ap.add_argument("--session", choices=SESSION_CHOICES)
+    ap.add_argument("--harness", metavar="NAME",
+                    help="who --session harness hands the terminal to ("
+                         + ", ".join(me.HARNESSES) + "); default " + DEFAULT_HARNESS)
+    ap.add_argument("--harnesses", action="store_true",
+                    help="print every harness it knows and how each one connects"
+                         ", then exit")
     ap.add_argument("--ctx", type=int,
                     help="context tokens, up to the model's own ceiling")
     ap.add_argument("--max", type=int, help="reply ceiling in tokens (0: the window)")
@@ -1585,6 +1767,9 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--version", action="version", version=f"stratamoe {VERSION}")
     args = ap.parse_args(argv)
     set_backend(args.backend)
+    if args.harnesses:
+        # before the install check: the list is useful on a machine with no engine
+        return me.cmd_harnesses(argparse.Namespace(port=int(args.port or 8080)))
     ensure_card_access(list(argv))
 
     models = engine_models()
@@ -1604,14 +1789,20 @@ def main(argv: list[str]) -> int:
 
     flags_given = any(getattr(args, k) not in (None, False) for k in
                       ("model", "session", "ctx", "max", "temp", "threads",
-                       "port", "attach", "ask", "dry_run")) or bool(args.set)
+                       "port", "attach", "ask", "dry_run", "harness",
+                       "harnesses")) or bool(args.set)
     saved = load_saved()
-    if not flags_given and sys.stdin.isatty() and sys.stdout.isatty():
+    if (not flags_given and sys.stdin.isatty() and sys.stdout.isatty()
+            and menu.HAS_RAW_TTY):
         if not models:
             print("stratamoe: no model found yet. Install one with: polystrata,"
                   " or put a GGUF in ~/models", file=sys.stderr)
             return 1
         return UI(models, saved).run()
+    if not flags_given and not menu.HAS_RAW_TTY:
+        print("  " + me.c("2", "no raw-mode terminal here, so no menu: using the first"
+                              " model. --list, --harnesses, --set, --session NAME"),
+              file=sys.stderr)
     return direct(models, saved, args)
 
 

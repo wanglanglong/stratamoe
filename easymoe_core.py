@@ -1726,22 +1726,314 @@ def agent_chat(server: Server, plan: Plan, prompt: str | None, temp: float,
 
 ALIAS = "easymoe"
 
+# Every harness the launchers know about. `kind` says how a start hands over:
+#
+#   cli     a binary we can exec with the endpoint in its flags or environment
+#   manual  a GUI, an editor, a web UI or an agent with no base-URL switch: the
+#           launcher prints where the URL goes instead of pretending to start it
+#   sdk     a library, so the "harness" is the snippet that points it at us
+#
+# `env` and `args` are templated with {base} (…/v1), {root} (the server, for
+# clients that append /v1/messages themselves), {model} (the served id),
+# {alias} and {ctx}. `endpoint` is the protocol the harness speaks.
 HARNESSES: dict[str, dict] = {
-    "opencode": {"command": ["opencode"], "endpoint": "openai",
-                 "how": "generated opencode.json via $OPENCODE_CONFIG"},
-    "claude": {"command": ["claude"], "endpoint": "anthropic",
-               "how": "$ANTHROPIC_BASE_URL + $ANTHROPIC_AUTH_TOKEN"},
-    "codex": {"command": ["codex"], "endpoint": "responses",
-              "how": "provider block in $CODEX_HOME/config.toml"},
-    "hermes": {"command": ["hermes"], "endpoint": "openai",
-               "how": "~/.hermes/config.yaml"},
-    "pi": {"command": ["pi"], "endpoint": "openai",
-           "how": "provider entry in ~/.pi/agent/models.json"},
+    # --- binaries ------------------------------------------------------
+    "claude": {
+        "label": "Claude Code", "kind": "cli",
+        "command": ["claude"], "endpoint": "anthropic",
+        "how": "$ANTHROPIC_BASE_URL + $ANTHROPIC_AUTH_TOKEN, --model",
+    },
+    "codex": {
+        "label": "OpenAI Codex", "kind": "cli",
+        "command": ["codex"], "endpoint": "responses",
+        "how": "provider block in $CODEX_HOME/config.toml",
+    },
+    "opencode": {
+        "label": "OpenCode", "kind": "cli",
+        "command": ["opencode"], "endpoint": "openai",
+        "how": "generated opencode.json via $OPENCODE_CONFIG",
+    },
+    "pi": {
+        "label": "Pi", "kind": "cli",
+        "command": ["pi"], "endpoint": "openai",
+        "how": "provider entry in ~/.pi/agent/models.json",
+    },
+    "hermes": {
+        "label": "Hermes Agent", "kind": "cli",
+        "command": ["hermes"], "endpoint": "openai",
+        "how": "~/.hermes/config.yaml",
+    },
+    "omp": {
+        "label": "Oh My Pi", "kind": "cli",
+        "command": ["omp"], "endpoint": "openai",
+        "how": "provider in ~/.omp/agent/models.yml",
+        "args": ["--provider", "{alias}", "--model", "{alias}/{model}"],
+    },
+    "aider": {
+        "label": "Aider", "kind": "cli",
+        "command": ["aider"], "endpoint": "openai",
+        "how": "--openai-api-base + --model openai/<id>",
+        "env": {"OPENAI_API_BASE": "{base}", "OPENAI_API_KEY": "{alias}"},
+        "args": ["--openai-api-base", "{base}", "--openai-api-key", "{alias}",
+                 "--model", "openai/{model}"],
+    },
+    "qwen": {
+        "label": "Qwen Code", "kind": "cli",
+        "command": ["qwen"], "endpoint": "openai",
+        "how": "$OPENAI_BASE_URL + $OPENAI_API_KEY + $OPENAI_MODEL",
+        "env": {"OPENAI_BASE_URL": "{base}", "OPENAI_API_KEY": "{alias}",
+                "OPENAI_MODEL": "{model}"},
+    },
+    "goose": {
+        "label": "Goose", "kind": "cli",
+        "command": ["goose"], "endpoint": "openai",
+        "how": "$GOOSE_PROVIDER=openai + $OPENAI_HOST + $OPENAI_API_KEY",
+        "env": {"GOOSE_PROVIDER": "openai", "GOOSE_MODEL": "{model}",
+                "OPENAI_HOST": "{root}", "OPENAI_API_KEY": "{alias}"},
+        "args": ["session"],
+    },
+    "openhands": {
+        "label": "OpenHands", "kind": "cli",
+        "command": ["openhands"], "endpoint": "openai",
+        "how": "$LLM_MODEL=openai/<id> + $LLM_BASE_URL",
+        "env": {"LLM_MODEL": "openai/{model}", "LLM_BASE_URL": "{root}",
+                "LLM_API_KEY": "{alias}"},
+    },
+    # --- configured by hand --------------------------------------------
+    "gemini": {
+        "label": "Gemini CLI", "kind": "manual", "command": [],
+        "endpoint": "gemini",
+        "how": "no OpenAI provider: it only speaks the Gemini API, so it needs a "
+                "Gemini-format proxy in front of this endpoint",
+    },
+    "dsh": {
+        "label": "DeepSeek Harness", "kind": "manual", "command": ["dsh"],
+        "endpoint": "openai",
+        "how": "its provider screen: OpenAI Chat Completions at the endpoint",
+    },
+    "cursor": {
+        "label": "Cursor", "kind": "manual", "command": [],
+        "endpoint": "openai",
+        "how": "no base-URL switch in the editor: use its OpenAI-compatible "
+                "override if your build has one, otherwise Cursor stays on the cloud",
+    },
+    "cline": {
+        "label": "Cline", "kind": "manual", "command": ["cline"],
+        "endpoint": "openai",
+        "how": "provider settings: OpenAI Compatible, base URL + any key",
+    },
+    "zed": {
+        "label": "Zed Agent", "kind": "manual", "command": ["zed"],
+        "endpoint": "openai",
+        "how": "settings.json: language_models → openai_compatible provider",
+    },
+    "t3code": {
+        "label": "T3 Code", "kind": "manual", "command": [],
+        "endpoint": "openai",
+        "how": "its web UI: add an OpenAI-compatible provider",
+    },
+    "orca": {
+        "label": "Orca", "kind": "manual", "command": [],
+        "endpoint": "openai",
+        "how": "its settings: OpenAI-compatible provider at the endpoint",
+    },
+    "openclaw": {
+        "label": "OpenClaw", "kind": "manual", "command": ["openclaw"],
+        "endpoint": "openai",
+        "how": "models.providers in its config: baseUrl + api openai-completions "
+                "+ auth none",
+    },
+    "amp": {
+        "label": "AMP", "kind": "manual", "command": ["amp"],
+        "endpoint": "openai",
+        "how": "no documented base-URL env: set the endpoint in its own config",
+    },
+    # --- libraries ------------------------------------------------------
+    "claude-sdk": {
+        "label": "Claude Agent SDK", "kind": "sdk", "command": [],
+        "endpoint": "anthropic",
+        "how": "$ANTHROPIC_BASE_URL + $ANTHROPIC_AUTH_TOKEN",
+        "env": {"ANTHROPIC_BASE_URL": "{root}", "ANTHROPIC_AUTH_TOKEN": "{alias}",
+                "ANTHROPIC_MODEL": "{model}"},
+        "sdk": ("python",
+                "import anyio\n"
+                "from claude_agent_sdk import query, ClaudeAgentOptions\n"
+                "\n"
+                "# export ANTHROPIC_BASE_URL={root}\n"
+                "# export ANTHROPIC_AUTH_TOKEN={alias}\n"
+                "\n"
+                "async def main():\n"
+                "    async for msg in query(prompt=\"hello\",\n"
+                "                            options=ClaudeAgentOptions(model=\"{model}\")):\n"
+                "        print(msg)\n"
+                "\n"
+                "anyio.run(main)\n"),
+    },
+    "openai-agents": {
+        "label": "OpenAI Agents SDK", "kind": "sdk", "command": [],
+        "endpoint": "openai",
+        "how": "AsyncOpenAI(base_url=…) handed to OpenAIChatCompletionsModel",
+        "sdk": ("python",
+                "from agents import Agent, Runner, AsyncOpenAI, OpenAIChatCompletionsModel\n"
+                "\n"
+                "client = AsyncOpenAI(base_url=\"{base}\", api_key=\"{alias}\")\n"
+                "model = OpenAIChatCompletionsModel(model=\"{model}\", openai_client=client)\n"
+                "print(Runner.run_sync(Agent(name=\"moe\", model=model), \"hello\").final_output)\n"),
+    },
+    "google-adk": {
+        "label": "Google ADK", "kind": "sdk", "command": [],
+        "endpoint": "openai",
+        "how": "LiteLlm(model=\"openai/<id>\", api_base=…)",
+        "sdk": ("python",
+                "from google.adk.agents import LlmAgent\n"
+                "from google.adk.models.lite_llm import LiteLlm\n"
+                "\n"
+                "agent = LlmAgent(\n"
+                "    name=\"moe\",\n"
+                "    model=LiteLlm(model=\"openai/{model}\", api_base=\"{base}\",\n"
+                "                   api_key=\"{alias}\"),\n"
+                ")\n"),
+    },
+    "ms-agent": {
+        "label": "Microsoft Agent Framework", "kind": "sdk", "command": [],
+        "endpoint": "openai",
+        "how": "OpenAIChatClient(model_id=…, base_url=…)",
+        "sdk": ("python",
+                "from agent_framework.openai import OpenAIChatClient\n"
+                "\n"
+                "agent = OpenAIChatClient(\n"
+                "    model_id=\"{model}\", base_url=\"{base}\", api_key=\"{alias}\",\n"
+                ").create_agent(instructions=\"be brief\")\n"
+                "print(await agent.run(\"hello\"))\n"),
+    },
+    "pydantic-ai": {
+        "label": "Pydantic AI", "kind": "sdk", "command": [],
+        "endpoint": "openai",
+        "how": "OpenAIProvider(base_url=…) handed to OpenAIModel",
+        "sdk": ("python",
+                "from pydantic_ai import Agent\n"
+                "from pydantic_ai.models.openai import OpenAIModel\n"
+                "from pydantic_ai.providers.openai import OpenAIProvider\n"
+                "\n"
+                "model = OpenAIModel(\n"
+                "    \"{model}\",\n"
+                "    provider=OpenAIProvider(base_url=\"{base}\", api_key=\"{alias}\"),\n"
+                ")\n"
+                "print(Agent(model).run_sync(\"hello\").output)\n"),
+    },
+    "langgraph": {
+        "label": "LangGraph", "kind": "sdk", "command": [],
+        "endpoint": "openai",
+        "how": "ChatOpenAI(model=…, base_url=…) in any node",
+        "sdk": ("python",
+                "from langchain_openai import ChatOpenAI\n"
+                "\n"
+                "llm = ChatOpenAI(model=\"{model}\", base_url=\"{base}\", api_key=\"{alias}\")\n"
+                "print(llm.invoke(\"hello\").content)\n"),
+    },
+    "deepagents": {
+        "label": "Deep Agents", "kind": "sdk", "command": [],
+        "endpoint": "openai",
+        "how": "create_deep_agent(model=ChatOpenAI(…))",
+        "sdk": ("python",
+                "from deepagents import create_deep_agent\n"
+                "from langchain_openai import ChatOpenAI\n"
+                "\n"
+                "agent = create_deep_agent(\n"
+                "    model=ChatOpenAI(model=\"{model}\", base_url=\"{base}\",\n"
+                "                      api_key=\"{alias}\"),\n"
+                ")\n"),
+    },
+    "crewai": {
+        "label": "CrewAI", "kind": "sdk", "command": [],
+        "endpoint": "openai",
+        "how": "LLM(model=\"openai/<id>\", base_url=…)",
+        "sdk": ("python",
+                "from crewai import Agent, LLM\n"
+                "\n"
+                "llm = LLM(model=\"openai/{model}\", base_url=\"{base}\",\n"
+                "          api_key=\"{alias}\")\n"
+                "agent = Agent(role=\"dev\", goal=\"ship it\", llm=llm)\n"),
+    },
+    "smolagents": {
+        "label": "smolagents", "kind": "sdk", "command": [],
+        "endpoint": "openai",
+        "how": "OpenAIServerModel(model_id=…, api_base=…)",
+        "sdk": ("python",
+                "from smolagents import OpenAIServerModel, CodeAgent\n"
+                "\n"
+                "model = OpenAIServerModel(model_id=\"{model}\", api_base=\"{base}\",\n"
+                "                          api_key=\"{alias}\")\n"
+                "agent = CodeAgent(tools=[], model=model)\n"
+                "print(agent.run(\"hello\"))\n"),
+    },
+    "mastra": {
+        "label": "Mastra", "kind": "sdk", "command": [],
+        "endpoint": "openai",
+        "how": "@ai-sdk/openai-compatible createOpenAICompatible({ baseURL })",
+        "sdk": ("ts",
+                "import { createOpenAICompatible } from \"@ai-sdk/openai-compatible\";\n"
+                "\n"
+                "export const moe = createOpenAICompatible({\n"
+                "  name: \"stratamoe\",\n"
+                "  baseURL: \"{base}\",\n"
+                "  apiKey: \"{alias}\",\n"
+                "});\n"),
+    },
+    "vercel-ai": {
+        "label": "Vercel AI SDK", "kind": "sdk", "command": [],
+        "endpoint": "openai",
+        "how": "createOpenAICompatible({ baseURL }) + generateText",
+        "sdk": ("ts",
+                "import { createOpenAICompatible } from \"@ai-sdk/openai-compatible\";\n"
+                "import { generateText } from \"ai\";\n"
+                "\n"
+                "const moe = createOpenAICompatible({\n"
+                "  name: \"stratamoe\",\n"
+                "  baseURL: \"{base}\",\n"
+                "  apiKey: \"{alias}\",\n"
+                "});\n"
+                "const { text } = await generateText({\n"
+                "  model: moe(\"{model}\"),\n"
+                "  prompt: \"hello\",\n"
+                "});\n"
+                "console.log(text);\n"),
+    },
+    "agentcore": {
+        "label": "Amazon Bedrock AgentCore", "kind": "sdk", "command": [],
+        "endpoint": "openai",
+        "how": "a runtime, not a model client: register the endpoint as an "
+                "OpenAI-compatible model in the gateway/agent it hosts",
+    },
+    "omnigent": {
+        "label": "Databricks Omnigent", "kind": "sdk", "command": [],
+        "endpoint": "openai",
+        "how": "Databricks' own agent runtime: add the endpoint as a custom "
+                "OpenAI-compatible model in its workspace settings",
+    },
     # anything else that reads OPENAI_BASE_URL: the command is yours, from
     # $EASYMOE_HARNESS_CMD or --cmd ("aider --model easymoe" and so on)
-    "custom": {"command": [], "endpoint": "openai",
+    "custom": {"label": "custom command", "kind": "cli", "command": [],
+               "endpoint": "openai",
                "how": "$EASYMOE_HARNESS_CMD or --cmd, endpoint in the environment"},
 }
+
+
+def harness_spec(name: str) -> dict:
+    return HARNESSES.get(name) or {}
+
+
+def _sub(text: str, base: str, model: str, ctx: int) -> str:
+    """Fill one template. Plain replacement: the snippets are full of braces."""
+    return (str(text).replace("{base}", base)
+            .replace("{root}", base.removesuffix("/v1"))
+            .replace("{model}", model)
+            .replace("{alias}", ALIAS)
+            .replace("{ctx}", str(int(ctx))))
+
+
+def _fill(items, base: str, model: str, ctx: int) -> list[str]:
+    return [_sub(item, base, model, ctx) for item in items or []]
 
 
 def harness_command(name: str, cmd: str | None = None) -> list[str]:
@@ -1754,6 +2046,31 @@ def harness_command(name: str, cmd: str | None = None) -> list[str]:
         return shlex.split(text) if text else []
     except ValueError:
         return []
+
+
+def harness_pointer(name: str, base: str, model: str, ctx: int) -> str:
+    """What to hand someone whose harness cannot be started from here.
+
+    A GUI, an editor or an agent with no base-URL switch gets the endpoint and
+    the block that goes in its settings; an SDK gets a runnable snippet. Both
+    are the same three fields the CLI harnesses get in their environment.
+    """
+    spec = harness_spec(name)
+    root = base.removesuffix("/v1")
+    out = ["", "  " + c("1", spec.get("label") or name)
+           + c("2", f"  {spec.get('kind', 'cli')}  ·  {spec.get('endpoint', 'openai')}"),
+           "  " + c("2", spec.get("how") or ""),
+           "",
+           "  " + c("1", "endpoint") + "  " + base + c("2", f"   model {model}"),
+           "  " + c("1", "anthropic") + " " + root + c("2", "   /v1/messages")]
+    code = spec.get("sdk")
+    if code:
+        language, body = code
+        out += ["", "  " + c("1", language)]
+        for line in _sub(body, base, model, ctx).rstrip("\n").splitlines():
+            out.append("    " + line)
+    out.append("")
+    return "\n".join(out)
 
 
 class HarnessNeedsConfig(Exception):
@@ -2011,6 +2328,27 @@ def prepare_harness(name: str, base: str, model: str, ctx: int
         })
         args = ["--provider", ALIAS, "--model", f"{ALIAS}/{model}"]
         notes.append(f"provider {ALIAS}/{model} in {path}")
+    elif name == "omp":
+        # oh-my-pi reads a providers: block from its own yaml; the file is
+        # only written when it is not there yet (same rule as hermes)
+        path = Path(os.environ.get("OMP_HOME", Path.home() / ".omp")) / "agent" / "models.yml"
+        block = ("providers:\n"
+                 f"  {ALIAS}:\n"
+                 f"    baseUrl: {base}\n"
+                 "    api: openai-completions\n"
+                 f"    apiKey: {ALIAS}\n"
+                 "    models:\n"
+                 f"      - id: {model}\n")
+        if path.exists() and ALIAS not in path.read_text(errors="replace"):
+            raise HarnessNeedsConfig(
+                f"omp already has {path}; its yaml is not rewritten here.\n"
+                "  add this block by hand:\n\n"
+                + "\n".join("    " + line for line in block.rstrip().splitlines()))
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(block)
+            notes.append(f"provider {ALIAS} in {path}")
+        args = _fill(harness_spec(name).get("args"), base, model, ctx)
     elif name == "custom":
         # a convention most OpenAI-compatible CLIs already read; the rest are
         # there so a wrapper script does not have to parse our arguments
@@ -2042,6 +2380,13 @@ def prepare_harness(name: str, base: str, model: str, ctx: int
             f"  context_length: {ctx}\n"
         )
         notes.append(f"wrote {path}")
+    else:
+        # every other harness is described by the table: environment and flags
+        spec = harness_spec(name)
+        env.update({k: _sub(v, base, model, ctx) for k, v in (spec.get("env") or {}).items()})
+        args = _fill(spec.get("args"), base, model, ctx)
+        if env:
+            notes.append(", ".join(sorted(env)))
     return env, args, notes
 
 
@@ -2191,13 +2536,24 @@ def cmd_harnesses(args) -> int:
     if live:
         print("  " + c("1", "model") + "     " + str(live.get("model")))
     print()
-    print("  " + c("2", f"{'name':<10}{'installed':<11}{'speaks':<14}config"))
-    for name, spec in HARNESSES.items():
-        command = harness_command(name)
-        found = shutil.which(command[0]) if command else None
-        print(f"  {name:<10}{'yes' if found else '-':<11}{spec['endpoint']:<14}"
-              + c("2", spec["how"]))
-    print()
+    kinds = (("cli", "a binary it starts for you"),
+             ("manual", "set the endpoint in its own settings"),
+             ("sdk", "a snippet: the library is the harness"))
+    for kind, blurb in kinds:
+        names = [n for n, s in HARNESSES.items() if s.get("kind", "cli") == kind]
+        if not names:
+            continue
+        print("  " + c("1", kind) + c("2", f"  {blurb}"))
+        print("  " + c("2", f"{'name':<16}{'label':<30}{'speaks':<12}installed"))
+        for name in names:
+            spec = HARNESSES[name]
+            command = harness_command(name)
+            found = shutil.which(command[0]) if command else None
+            installed = "yes" if found else ("-" if kind == "cli" else "n/a")
+            print(f"  {name:<16}{spec.get('label', name)[:29]:<30}"
+                  f"{spec['endpoint']:<12}{installed}")
+            print("      " + c("2", spec["how"]))
+        print()
     print("  " + c("2", "easymoe harness NAME MODEL.gguf    start the server, hand over"))
     print("  " + c("2", "easymoe serve MODEL.gguf           leave it up for anything else"))
     print()
@@ -2211,6 +2567,15 @@ def cmd_harness(args) -> int:
         print("  known: " + ", ".join(HARNESSES), file=sys.stderr)
         return 2
     command = harness_command(name, args.command)
+    spec = HARNESSES[name]
+    if spec.get("kind") == "manual" or spec.get("kind") == "sdk" or not command:
+        # nothing to exec: hand back the endpoint and the block or snippet
+        live = running_endpoint(args.port)
+        base = live["base_url"] if live else f"http://127.0.0.1:{args.port}/v1"
+        model = str(live.get("model") or ALIAS)
+        ctx = int(live.get("ctx") or 8192)
+        print(harness_pointer(name, base, model, ctx))
+        return 0
     if not command:
         print(c("31", "easymoe: the custom harness has no command."), file=sys.stderr)
         print("  easymoe harness custom MODEL.gguf --cmd \"aider\""
