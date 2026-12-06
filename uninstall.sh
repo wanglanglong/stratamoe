@@ -41,7 +41,9 @@ A .deb is removed with apt instead, because dpkg owns its files:
 
 Settings, logs and history live in $XDG_DATA_HOME/stratamoe and
 $XDG_DATA_HOME/easymoe (default ~/.local/share), and they are only removed
-when you pass --purge.
+when you pass --purge. A system-wide install keeps its models folder in
+$XDG_DATA_HOME/stratamoe/models, so --purge moves those .gguf files to
+~/models first unless you also pass --models.
 USAGE
 }
 
@@ -103,6 +105,20 @@ purge_state() {
 	data=${XDG_DATA_HOME:-$HOME/.local/share}
 	conf=${XDG_CONFIG_HOME:-$HOME/.config}
 	cache=${XDG_CACHE_HOME:-$HOME/.cache}
+	# a system-wide install puts the models folder under the data dir, so a
+	# .gguf there is rescued before the folder goes
+	if [ -d "$data/stratamoe/models" ] && [ "$models" != 1 ]; then
+		for f in "$data/stratamoe/models"/*.gguf; do
+			[ -e "$f" ] || continue
+			if [ "$dry" = 1 ]; then
+				printf 'would: mv -n %s %s/\n' "$f" "$HOME/models"
+			else
+				mkdir -p "$HOME/models"
+				mv -n "$f" "$HOME/models/"
+				say "moved $f to $HOME/models/"
+			fi
+		done
+	fi
 	for d in "$data/stratamoe" "$data/easymoe" "$conf/easymoe" "$cache/easymoe"; do
 		[ -e "$d" ] || continue
 		say "removing $d"

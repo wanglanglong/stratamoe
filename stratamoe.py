@@ -12,7 +12,8 @@ chose, so a tool call is no longer cut off at pi's 16k default), `chat` or
 
 The models are the ones the engine's setup installed -- every
 `terminal/strata-*.json` beside its own configs -- plus every GGUF in the
-`models/` folder beside this file (and under `$STRATAMOE_MODELS`, a
+`models/` folder beside this file, or after a system-wide install in this
+user's `~/.local/share/stratamoe/models` (and under `$STRATAMOE_MODELS`, a
 `:`-separated list), split sets counted once, biggest first. A GGUF in
 `models/` has no config of its own, so one is built for it from an installed
 model: same engine, same library dirs,
@@ -92,16 +93,22 @@ ROOT = engine_root()
 TERMINAL = ROOT / "terminal"
 SERVER = TERMINAL / "serve" / "server.py"
 ENV_SH = ROOT / "env-amd.sh"
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 VENV_PY = TERMINAL / ".venv" / "bin" / "python"
 # The folder this copy was installed into. `models/` below it is where a GGUF
 # goes, so setting up is: unpack, drop the file in, run stratamoe.
 INSTALL = Path(__file__).resolve().parent
-MODELS = INSTALL / "models"
 EASYMOE = INSTALL / "easymoe.py"
 PI_CONFIG = HOME / ".pi" / "agent" / "models.json"
 STATE = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local" / "share") / "stratamoe"
 CONFIG_PATH = STATE / "config.json"
+# A package installed system-wide (`/usr/lib/stratamoe` after `dpkg -i`) is
+# root's, so nobody else can drop a file in the `models/` beside it. There the
+# folder is this user's own, seeded with the same note, so "put your .gguf in
+# this folder" stays true for a `.deb` install too.
+USER_MODELS = STATE / "models"
+MODELS = INSTALL / "models" if os.access(INSTALL, os.W_OK) else USER_MODELS
+MODELS_NOTE = "PUT-MODELS-HERE.txt"
 
 # Which engine a start runs on. The engine compiles `strata-poly` for one GPU
 # family at a time -- AMD's ROCm/HIP wheels, NVIDIA's CUDA, Intel's Level Zero
@@ -293,8 +300,9 @@ def backend_label() -> str:
 # ---------------------------------------------------------------- the engine
 
 def model_dirs() -> list[Path]:
-    """The folders searched for plain GGUFs: `$STRATAMOE_MODELS`, then this
-    install's own `models/`, then `~/models` for a setup made before it.
+    """The folders searched for plain GGUFs: `$STRATAMOE_MODELS`, then the one
+    a GGUF goes in, then any of that folder's other homes, then `~/models` for
+    a setup made before it.
 
     The engine's own install is scanned separately, through the configs its
     setup wrote; these are the files that have no config yet.
@@ -304,6 +312,10 @@ def model_dirs() -> list[Path]:
         if piece.strip():
             dirs.append(Path(piece.strip()).expanduser())
     dirs.append(MODELS)
+    # a system-wide install reads both: the user's folder, and the root-owned
+    # `models/` beside the launcher if anyone put a file there with sudo
+    dirs.append(INSTALL / "models")
+    dirs.append(USER_MODELS)
     dirs.append(HOME / "models")
     out: list[Path] = []
     for d in dirs:
@@ -312,12 +324,26 @@ def model_dirs() -> list[Path]:
     return out
 
 
+def _seed_models_note(folder: Path) -> None:
+    """A folder made for the user gets the note the package ships beside it."""
+    note = folder / MODELS_NOTE
+    source = INSTALL / "models" / MODELS_NOTE
+    if note.exists() or note == source or not source.is_file():
+        return
+    try:
+        note.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+    except OSError:
+        pass
+
+
 def models_dir() -> Path:
     """Where a new GGUF goes, creating the folder when it is not there yet.
 
     `models/` beside the launcher is the one place, so a package that was just
-    unpacked needs no setup at all. A system-wide install (`/usr/lib/stratamoe`)
-    belongs to root, so there the writable fallback is `~/models`.
+    unpacked needs no setup at all; under a system-wide install
+    (`/usr/lib/stratamoe`, root's) it is `~/.local/share/stratamoe/models`
+    instead, made on the first run and holding the same note. `~/models` is the
+    last resort if neither can be written.
     """
     for candidate in (MODELS, HOME / "models"):
         try:
@@ -325,6 +351,7 @@ def models_dir() -> Path:
         except OSError:
             continue
         if os.access(candidate, os.W_OK):
+            _seed_models_note(candidate)
             return candidate
     return MODELS
 

@@ -58,7 +58,7 @@ Each zip carries a `stratamoe.cmd` that pins `STRATAMOE_BACKEND_FILE` to the
 `%LOCALAPPDATA%\stratamoe` and adds it to the user `PATH`:
 
 ```
-stratamoe-nvidia-cuda-0.2.0-win64/
+stratamoe-nvidia-cuda-0.2.1-win64/
   stratamoe.cmd                      shim: sets the backend file, runs python
   install.ps1                        copy + PATH, for the current user
   uninstall.ps1                      off PATH, then remove (keeps .gguf files)
@@ -75,7 +75,7 @@ there is no raw-mode menu there. The flags are the whole tool (`--list`,
 
 ## macOS
 
-One archive, `stratamoe-0.2.0-macos.tar.gz`, because the backend is not a choice
+One archive, `stratamoe-0.2.1-macos.tar.gz`, because the backend is not a choice
 on a Mac: macOS has no ROCm, no CUDA and no Level Zero, and llama.cpp reaches
 the Apple GPU through Metal. The package pins `metal` and starts llama.cpp's
 Metal `llama-server` (`brew install llama.cpp`, or the `bin-macos-arm64` release

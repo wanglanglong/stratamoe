@@ -50,7 +50,9 @@ sudo dpkg -i dist/stratamoe-amd-rocm_0.2.0_all.deb
 
 Then drop the `.gguf` in the install's `models/` folder and run `stratamoe`:
 that is the whole setup. `PREFIX=~/.local` keeps that folder yours; after a
-`dpkg -i` it belongs to root, so `~/models` is read as well there.
+`dpkg -i` the install belongs to root, so the folder is
+`~/.local/share/stratamoe/models` instead, made on the first run with the same
+`PUT-MODELS-HERE.txt` in it.
 
 On Windows each variant is a `.zip`: unzip it, put the `.gguf` in
 `lib\stratamoe\models`, and run `stratamoe.cmd` -- or
@@ -65,7 +67,7 @@ would not run. Windows has no `termios` either, so there is no raw-mode menu —
 the flags are the whole tool (`--list`, `--harnesses`, `--dry-run`, `--session
 serve --model NAME`, `--set KEY=VALUE`).
 
-macOS is a single archive, `stratamoe-0.2.0-macos.tar.gz`: unpack it and run
+macOS is a single archive, `stratamoe-0.2.1-macos.tar.gz`: unpack it and run
 `./install.sh`. There is no vendor split there, because macOS has no ROCm, no
 CUDA and no Level Zero to split over — llama.cpp reaches the Apple GPU through
 Metal, so the package pins `metal` and starts llama.cpp's Metal `llama-server`,
@@ -103,7 +105,9 @@ stratamoe-uninstall -n         # say what it would remove, remove nothing
 
 Your models are the expensive part, so they are not deleted by default: they
 are moved to `~/models`, which the launcher reads too, so reinstalling finds
-them again. A `.deb` is dpkg's, so the honest command there is
+them again -- including the ones in a system-wide install's
+`~/.local/share/stratamoe/models` when `--purge` removes that folder. A `.deb`
+is dpkg's, so the honest command there is
 `sudo apt remove stratamoe-nvidia-cuda` -- and `stratamoe-uninstall -y` run as
 root does exactly that, rescuing any `.gguf` you had put in `/usr/lib` first.
 On Windows, `powershell -ExecutionPolicy Bypass -File uninstall.ps1` takes the
@@ -164,6 +168,11 @@ install's own `models/` folder -- the one beside `stratamoe.py`, so
 first. That folder is the whole setup: drop a `.gguf` in, run `stratamoe`, pick
 it. `models/` is created at startup if it is missing, and `stratamoe --list`
 prints the folder it read.
+
+A `.deb` is the one case where that folder cannot be yours: `/usr/lib/stratamoe`
+belongs to root, so the launcher uses `~/.local/share/stratamoe/models` there
+instead -- created on the first run, with the same `PUT-MODELS-HERE.txt` in it --
+and still reads a `.gguf` left in `/usr/lib/stratamoe/models` or `~/models`.
 
 A GGUF in `models/` has no config of its own, so one is built for it from an
 installed model: the same engine, library dirs and backend, and the flags this
