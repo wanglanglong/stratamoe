@@ -8,7 +8,8 @@ install.
 ## Linux
 
 Three packages, one per vendor. All of them drive the one engine, from the
-engine install you already have (`$STRATA_HOME`, default `~/strata`):
+engine install you already have (`$STRATA_HOME`, else `~/strata`,
+`~/polystrata` or `~/PolyStrata`):
 
 | package | vendor | backend | engine build |
 |---|---|---|---|
@@ -29,12 +30,29 @@ in the `BACKEND.md` that ships inside the package.
 
 The engine is never bundled, and it is the only engine: there is no Vulkan
 variant, no bundled `llama-server`, and nothing that runs on a machine without
-an engine install. `stratamoe` says so and stops when it cannot find one.
+an engine install. `stratamoe` says where it looked and stops when it cannot
+find one.
 
-The zips and the macOS archive that 0.2.x shipped under the same names are gone
-with that second engine: the engine starts from a POSIX engine install
-(`venv/bin/python`, `env-amd.sh`, the `render` group for `/dev/kfd`), so there
-is nothing honest to put in a `.zip` or a `.dmg`-shaped tar.
+## Windows and macOS
+
+The engine has builds for both, and these packages start them:
+
+| package | platform | backend | engine install |
+|---|---|---|---|
+| `stratamoe-amd-rocm` | Windows | `hip` | `START-HERE.bat` with the HIP build (compiled from TheRock); beta upstream |
+| `stratamoe-nvidia-cuda` | Windows | `cuda` | `START-HERE.bat`; the ready-made CUDA 13 build, or one compiled with the CUDA Toolkit |
+| `stratamoe-macos` | macOS, Apple Silicon | `metal` | `./setup.sh` in the PolyStrata folder; macOS 15 or newer, Intel Macs cannot run it |
+
+Each Windows variant is a `.zip` with `stratamoe.cmd`, `install.ps1` (copies the
+tree under `%LOCALAPPDATA%\stratamoe` and adds it to the user `PATH`) and
+`uninstall.ps1`. Windows has no `termios`, so the flags are the whole tool
+there. macOS is one `.tar.gz` with the POSIX `install.sh`.
+
+All three start the engine the same way the Linux packages do -- `python
+terminal/serve/server.py --engine strata` -- with the platform's own Python:
+`terminal/.venv/bin/python` on macOS, `terminal\.venv\Scripts\python.exe` on
+Windows. `env-amd.sh` is a POSIX script, so a Windows start runs the server
+directly; the setup already put the card's libraries on the path.
 
 ## What is inside
 
@@ -61,16 +79,20 @@ python3 packaging/build.py amd-rocm          # just this one
 ```
 
 ```
-dist/stratamoe-amd-rocm_0.3.2_all.deb      dpkg -i ...       (Linux)
-dist/stratamoe-amd-rocm-0.3.2.tar.gz       ./install.sh      (Linux)
+dist/stratamoe-amd-rocm_0.4.0_all.deb              dpkg -i ...       (Linux)
+dist/stratamoe-amd-rocm-0.4.0.tar.gz               ./install.sh      (Linux)
+dist/stratamoe-amd-rocm-0.4.0-win64.zip            stratamoe.cmd     (Windows)
+dist/stratamoe-0.4.0-macos.tar.gz                  ./install.sh      (macOS)
 dist/SHA256SUMS
 ```
 
-`--no-deb` builds the tarballs only; they always build. `dpkg-deb` is used when
-it is on `PATH`; without it the tarballs are still built and the run says so.
-Nothing is compiled, so a package built here is the same file on any machine.
+`--no-deb`, `--no-zip` and `--no-mac` drop one platform; the Linux tarballs
+always build. `dpkg-deb` is used when it is on `PATH`; without it the tarballs
+are still built and the run says so. Nothing is compiled, so a package built
+here is the same file on any machine.
 
 ## Changing the metadata
 
-`variants.json` holds the version, the maintainer and the three Linux variants.
-Set `homepage` there before publishing so the `.deb` carries it.
+`variants.json` holds the version, the maintainer, the three Linux variants, the
+two Windows ones and the macOS archive. Set `homepage` there before publishing
+so the `.deb` carries it.

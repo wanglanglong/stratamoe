@@ -1,5 +1,5 @@
 {
-  "version": "0.3.2",
+  "version": "0.4.0",
   "homepage": "https://github.com/wanglanglong/stratamoe",
   "maintainer": "wanglanglong <wanglanglong@users.noreply.github.com>",
   "variants": [
@@ -42,5 +42,46 @@
       ],
       "env": {}
     }
-  ]
+  ],
+  "windows": [
+    {
+      "slug": "amd-rocm",
+      "vendor": "amd",
+      "backend": "hip",
+      "label": "AMD · HIP on Windows",
+      "blurb": "The strata engine on a Radeon under Windows, through the HIP build setup compiles from TheRock's wheels.",
+      "requires": [
+        "PolyStrata setup on Windows (START-HERE.bat) with the HIP build; it compiles the engine for the card",
+        "an RDNA2/RDNA3 card (RX 6000/7000); Windows HIP is beta upstream",
+        "STRATA_HOME, when the engine is not at ~/strata or ~/PolyStrata"
+      ],
+      "env": {}
+    },
+    {
+      "slug": "nvidia-cuda",
+      "vendor": "nvidia",
+      "backend": "cuda",
+      "label": "NVIDIA · CUDA on Windows",
+      "blurb": "The strata engine on an RTX card under Windows, from the ready-made CUDA build.",
+      "requires": [
+        "PolyStrata setup on Windows (START-HERE.bat); it installs the ready-made CUDA build or compiles one",
+        "an RTX 20-50 card and NVIDIA's driver; CUDA 13 libraries come from pip",
+        "STRATA_HOME, when the engine is not at ~/strata or ~/PolyStrata"
+      ],
+      "env": {}
+    }
+  ],
+  "macos": {
+    "slug": "macos",
+    "vendor": "apple",
+    "backend": "metal",
+    "label": "Apple · Metal",
+    "blurb": "The strata engine's Metal build on an Apple Silicon Mac.",
+    "requires": [
+      "macOS 15 or newer on an Apple Silicon Mac; Intel Macs cannot run it",
+      "./setup.sh in the PolyStrata folder builds the Metal engine",
+      "STRATA_HOME, when the engine is not at ~/strata or ~/PolyStrata"
+    ],
+    "env": {}
+  }
 }

@@ -28,21 +28,37 @@ entry of `~/.pi/agent/models.json` before pi starts, and hands it to the chat as
 
 ## Install
 
-One engine, built by the engine's own setup for one GPU family at a time. A
-package pins which of those builds the menu drives:
+One engine, built by the engine's own setup for one GPU and one platform at a
+time. A package pins which of those builds the menu drives:
 
-| package | card | backend |
-|---|---|---|
-| `stratamoe-amd-rocm` | AMD | ROCm/HIP |
-| `stratamoe-intel-sycl` | Intel | Level Zero |
-| `stratamoe-nvidia-cuda` | NVIDIA | CUDA |
+| package | platform | card | backend |
+|---|---|---|---|
+| `stratamoe-amd-rocm` | Linux | AMD | ROCm/HIP |
+| `stratamoe-intel-sycl` | Linux | Intel | Level Zero |
+| `stratamoe-nvidia-cuda` | Linux | NVIDIA | CUDA |
+| `stratamoe-amd-rocm` | Windows | AMD | HIP |
+| `stratamoe-nvidia-cuda` | Windows | NVIDIA | CUDA |
+| `stratamoe-macos` | macOS (Apple Silicon) | Apple | Metal |
 
 ```sh
-python3 packaging/build.py                 # dist/: .deb + .tar.gz per variant
-sudo dpkg -i dist/stratamoe-amd-rocm_0.3.2_all.deb
+python3 packaging/build.py                 # dist/: .deb + .tar.gz per Linux variant,
+                                           # a -win64.zip per Windows one, one macOS archive
+sudo dpkg -i dist/stratamoe-amd-rocm_0.4.0_all.deb
 # or, anywhere else:
 ./install.sh                               # PREFIX=~/.local ./install.sh
 ```
+
+On Windows each variant is a `.zip`: unzip it, put the `.gguf` in
+`lib\stratamoe\models`, and run `stratamoe.cmd` -- or
+`powershell -ExecutionPolicy Bypass -File install.ps1` to put it on your PATH.
+Windows has no `termios`, so there is no raw-mode menu there: the flags are the
+whole tool (`--list`, `--harnesses`, `--dry-run`, `--session serve --model
+NAME`, `--set KEY=VALUE`). `uninstall.ps1` undoes `install.ps1`.
+
+macOS is a single archive, `stratamoe-0.4.0-macos.tar.gz`: unpack it and run
+`./install.sh`. It is the Metal build of the same engine, on an Apple Silicon Mac
+running macOS 15 or newer; Intel Macs cannot run it. The menu is a raw-mode
+terminal, so it works there exactly as it does on Linux.
 
 Then drop the `.gguf` in the install's `models/` folder and run `stratamoe`:
 that is the whole setup. `PREFIX=~/.local` keeps that folder yours; after a
@@ -50,11 +66,14 @@ that is the whole setup. `PREFIX=~/.local` keeps that folder yours; after a
 `~/.local/share/stratamoe/models` instead, made on the first run with the same
 `PUT-MODELS-HERE.txt` in it.
 
-The engine is separate and is the only engine: an engine install at
-`$STRATA_HOME` (default `~/strata`) built for the same backend. `stratamoe`
-never ships, substitutes or downloads one, and without that install it says so
-and stops. `--attach http://127.0.0.1:8080` still talks to an engine someone
-else started. Building the packages is in
+The engine is separate and is the only engine: the install PolyStrata's own
+setup makes on this platform -- `./setup.sh` on Linux and macOS,
+`START-HERE.bat` (or `python setup.py`) on Windows -- built for the same
+backend. It lives in `terminal/` inside that setup; `stratamoe` looks for it at
+`$STRATA_HOME`, then `~/strata`, `~/polystrata` and `~/PolyStrata`, never ships
+or substitutes one, and says where it looked when it finds nothing.
+`--attach http://127.0.0.1:8080` still talks to an engine someone else started.
+Building the packages is in
 [`packaging/README.md`](packaging/README.md); what each variant needs is in
 [`packaging/variants.json`](packaging/variants.json) and in the `BACKEND.md`
 inside the package.
@@ -162,8 +181,9 @@ happened.
 engine a start drives; a package's `backend.json` supplies the default, and
 `auto` takes whatever the model's engine config was built for. Every one of them
 starts `serve/server.py` with the engine's environment (`env-amd.sh`, the
-`render` group for `/dev/kfd`, `STRATA_HOME`). There is no second engine behind
-this menu: no Vulkan, no llama.cpp, no Metal.
+`render` group for `/dev/kfd`, `STRATA_HOME` on a POSIX install; the venv's own
+`python.exe` on Windows). There is no second engine behind this menu: no
+Vulkan, no llama.cpp. Metal is the same engine's build on an Apple Silicon Mac.
 
 ## Harnesses
 

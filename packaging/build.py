@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -190,6 +191,182 @@ def build_tarball(variant: dict, root: Path, dist: Path) -> Path:
     return out
 
 
+WIN_SHIM = """@echo off
+rem {package} -- stratamoe, pinned to {label}
+rem
+rem Python 3.9+ and nothing else: the launcher, the menu and the chat are three
+rem standard-library files. The backend this copy starts is in
+rem share\\stratamoe\\backend.json beside it; `stratamoe --backend NAME`
+rem overrides that for one run.
+setlocal
+set "STRATAMOE_BACKEND_FILE=%~dp0share\\stratamoe\\backend.json"
+where python >nul 2>nul
+if errorlevel 1 (
+  py -3 "%~dp0lib\\stratamoe\\stratamoe.py" %*
+) else (
+  python "%~dp0lib\\stratamoe\\stratamoe.py" %*
+)
+"""
+
+INSTALL_PS1 = """# install {package} for this user: copy the tree, put it on PATH
+param([string]$Prefix = "$env:LOCALAPPDATA\\stratamoe")
+$ErrorActionPreference = "Stop"
+$src = Split-Path -Parent $MyInvocation.MyCommand.Path
+$dest = Join-Path $Prefix "{package}"
+New-Item -ItemType Directory -Force -Path $dest | Out-Null
+Copy-Item -Recurse -Force (Join-Path $src "*") $dest
+$current = [Environment]::GetEnvironmentVariable("Path", "User")
+if (($current -split ";") -notcontains $dest) {{
+    [Environment]::SetEnvironmentVariable("Path", ($current.TrimEnd(";") + ";" + $dest), "User")
+    Write-Host "added $dest to your PATH: open a new terminal"
+}}
+Write-Host "installed: $dest\\stratamoe.cmd"
+"""
+
+UNINSTALL_PS1 = """# undo install.ps1: take the folder off PATH and remove the tree again
+param(
+    [string]$Prefix = "$env:LOCALAPPDATA\\stratamoe",
+    [switch]$Models,
+    [switch]$Purge
+)
+$ErrorActionPreference = "Stop"
+$dest = Join-Path $Prefix "@PACKAGE@"
+$models = Join-Path $dest "lib\\stratamoe\\models"
+$gguf = @(Get-ChildItem -Path $models -Filter *.gguf -ErrorAction SilentlyContinue)
+if ($gguf.Count -gt 0 -and -not $Models) {
+    Write-Host "these model files are inside the install:"
+    $gguf | ForEach-Object { Write-Host "  $($_.FullName)" }
+    Write-Host "move them somewhere else first, or rerun with -Models to delete them"
+    exit 1
+}
+$current = [Environment]::GetEnvironmentVariable("Path", "User")
+if ($current) {
+    $kept = $current -split ";" | Where-Object { $_ -and $_ -ne $dest }
+    [Environment]::SetEnvironmentVariable("Path", ($kept -join ";"), "User")
+}
+if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
+Write-Host "removed $dest (open a new terminal to see the PATH change)"
+if ($Purge) {
+    $state = @(
+        (Join-Path $HOME ".local\\share\\stratamoe"),
+        (Join-Path $HOME ".local\\share\\easymoe"),
+        (Join-Path $HOME ".config\\easymoe")
+    )
+    foreach ($d in $state) {
+        if (Test-Path $d) { Remove-Item -Recurse -Force $d; Write-Host "removed $d" }
+    }
+}
+"""
+
+WIN_COMMON = (
+    "## Windows\n\n"
+    "Unzip anywhere and run `stratamoe.cmd`, or run\n"
+    "`powershell -ExecutionPolicy Bypass -File install.ps1` to put it on your\n"
+    "PATH. It needs Python 3.9 or newer: `python` on PATH, or the `py` launcher.\n\n"
+    "There is no raw-mode menu on Windows (no `termios`), so the flags are the\n"
+    "whole tool there: `stratamoe --list`, `--harnesses`, `--dry-run`,\n"
+    "`--session serve --model NAME`, `--set KEY=VALUE`.\n\n"
+    "To undo `install.ps1`, run `powershell -ExecutionPolicy Bypass -File\n"
+    "uninstall.ps1`: it takes the folder off `PATH` and removes the tree, keeping\n"
+    "your `.gguf` files unless you pass `-Models`, and your settings unless you\n"
+    "pass `-Purge`.\n\n"
+    "### The engine\n\n"
+    "This zip pins `{backend}`. The engine is the one PolyStrata's setup installs\n"
+    "on Windows: `START-HERE.bat` (or `python setup.py`) puts it in `terminal/`\n"
+    "with its own `.venv`, takes the ready-made CUDA build or compiles one, and\n"
+    "writes the model's config. On an AMD card setup compiles the HIP build from\n"
+    "TheRock's wheels instead. Set `STRATA_HOME` when the engine is not at\n"
+    "`~/strata` or `~/PolyStrata`; `stratamoe doctor` says which path it used and\n"
+    "what is missing.\n"
+)
+
+
+def win_doc(variant: dict) -> str:
+    return doc(variant) + "\n" + WIN_COMMON.format(backend=variant["backend"])
+
+
+def build_zip(variant: dict, root: Path, dist: Path) -> Path:
+    """The Windows build: the same three files, a .cmd shim and an installer."""
+    package = f"stratamoe-{variant['slug']}"
+    top = f"{package}-{TABLE['version']}-win64"
+    out = dist / f"{top}.zip"
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp) / top
+        shutil.copytree(root / "usr/lib/stratamoe", tree / "lib/stratamoe")
+        shutil.copytree(root / "usr/share/stratamoe", tree / "share/stratamoe")
+        write(tree / "stratamoe.cmd",
+              WIN_SHIM.format(package=package, label=variant["label"]), 0o755)
+        write(tree / "install.ps1", INSTALL_PS1.format(package=package))
+        write(tree / "uninstall.ps1",
+              UNINSTALL_PS1.replace("@PACKAGE@", package), 0o755)
+        write(tree / "README.md", (REPO / "README.md").read_text(encoding="utf-8"))
+        write(tree / "BACKEND.md", win_doc(variant))
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
+            for path in sorted(tree.rglob("*")):
+                if path.is_file():
+                    zf.write(path, arcname=f"{top}/{path.relative_to(tree).as_posix()}")
+    return out
+
+
+MAC_INSTALL = """#!/bin/sh
+# install @PACKAGE@ into a prefix; POSIX sh and python3, so a Mac is fine.
+#
+#     ./install.sh                    # /usr/local
+#     PREFIX=$HOME/.local ./install.sh
+set -e
+prefix=${PREFIX:-/usr/local}
+here=$(cd "$(dirname "$0")" && pwd)
+install -d "$prefix/bin" "$prefix/lib/stratamoe" "$prefix/share/stratamoe"
+cp -a "$here/lib/stratamoe/." "$prefix/lib/stratamoe/"
+cp -a "$here/share/stratamoe/." "$prefix/share/stratamoe/"
+# the shim works the backend file out from its own location, so it needs no
+# readlink -f (BSD readlink does not have one)
+cat > "$prefix/bin/stratamoe" <<'SHIM'
+#!/bin/sh
+here=$(cd "$(dirname "$0")" && pwd)
+: "${STRATAMOE_BACKEND_FILE:=$here/../share/stratamoe/backend.json}"
+export STRATAMOE_BACKEND_FILE
+exec python3 "$here/../lib/stratamoe/stratamoe.py" "$@"
+SHIM
+chmod 755 "$prefix/bin/stratamoe"
+install -m 755 "$here/uninstall.sh" "$prefix/bin/stratamoe-uninstall"
+echo "stratamoe installed: $prefix/bin/stratamoe"
+echo "to remove it again: $prefix/bin/stratamoe-uninstall --purge"
+"""
+
+MAC_COMMON = (
+    "## macOS\n\n"
+    "Unpack and run `./install.sh` (or `PREFIX=$HOME/.local ./install.sh`): it is\n"
+    "POSIX sh and needs nothing but `python3`, 3.9 or newer. The menu is a raw-mode\n"
+    "terminal, so it behaves exactly as it does on Linux.\n\n"
+    "One archive covers every Apple Silicon Mac: the engine's own setup builds\n"
+    "the Metal engine there (`./setup.sh` in the PolyStrata folder; macOS 15 or\n"
+    "newer) and writes the model configs. Intel Macs cannot run it. Set\n"
+    "`STRATA_HOME` when the engine is not at `~/strata` or `~/PolyStrata`.\n"
+)
+
+
+def mac_doc(variant: dict) -> str:
+    return doc(variant) + "\n" + MAC_COMMON
+
+def build_macos(variant: dict, root: Path, dist: Path) -> Path:
+    """The macOS archive: one universal tree, the shell installer beside it."""
+    package = f"stratamoe-{variant['slug']}"
+    top = f"stratamoe-{TABLE['version']}-macos"
+    out = dist / f"{top}.tar.gz"
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp) / top
+        shutil.copytree(root / "usr/lib/stratamoe", tree / "lib/stratamoe")
+        shutil.copytree(root / "usr/share/stratamoe", tree / "share/stratamoe")
+        write(tree / "install.sh", MAC_INSTALL.replace("@PACKAGE@", package), 0o755)
+        write(tree / "uninstall.sh", UNINSTALL.read_text(encoding="utf-8"), 0o755)
+        write(tree / "README.md", (REPO / "README.md").read_text(encoding="utf-8"))
+        write(tree / "BACKEND.md", mac_doc(variant))
+        with tarfile.open(out, "w:gz") as tar:
+            tar.add(tree, arcname=top)
+    return out
+
+
 def checksums(paths: list[Path], dist: Path) -> Path:
     lines = []
     for path in sorted(paths):
@@ -206,15 +383,21 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--dist", default=str(REPO / "dist"))
     ap.add_argument("--list", action="store_true", help="print the variants, then exit")
     ap.add_argument("--no-deb", action="store_true", help="tarballs only")
+    ap.add_argument("--no-zip", action="store_true", help="skip the Windows zips")
+    ap.add_argument("--no-mac", action="store_true", help="skip the macOS archive")
     args = ap.parse_args(argv)
 
     linux = TABLE["variants"]
+    windows = TABLE.get("windows") or []
+    macos = TABLE.get("macos")
     if args.list:
-        print("linux:")
-        for v in linux:
-            print(f"  stratamoe-{v['slug']:<16} {v['backend']:<7} {v['label']}")
+        for title, group in (("linux", linux), ("windows", windows),
+                             ("macos", [macos] if macos else [])):
+            print(f"{title}:")
+            for v in group:
+                print(f"  stratamoe-{v['slug']:<16} {v['backend']:<7} {v['label']}")
         return 0
-    known = {v["slug"] for v in linux}
+    known = {v["slug"] for v in linux + windows} | ({macos["slug"]} if macos else set())
     if args.only and not set(args.only) <= known:
         raise SystemExit(f"no such variant: {', '.join(sorted(set(args.only) - known))}"
                          f"\nthe variants: {', '.join(sorted(known))}")
@@ -222,7 +405,8 @@ def main(argv: list[str]) -> int:
     def wanted(group: list) -> list:
         return [v for v in group if not args.only or v["slug"] in args.only]
 
-    linux = wanted(linux)
+    linux, windows = wanted(linux), wanted(windows)
+    macs = wanted([macos]) if macos else []
 
     for path in [REPO / name for name in SOURCES] + [MODELS_NOTE, UNINSTALL]:
         if not path.is_file():
@@ -242,6 +426,18 @@ def main(argv: list[str]) -> int:
         formats = ["tar.gz"] + (["deb"] if deb else [])
         print(f"  stratamoe-{variant['slug']:<16} {variant['label']:<28}"
               f"({', '.join(formats)})")
+    for variant in ([] if args.no_zip else windows):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            stage(variant, root)
+            built.append(build_zip(variant, root, dist))
+        print(f"  stratamoe-{variant['slug']:<16} {variant['label']:<28}(win64 zip)")
+    for variant in ([] if args.no_mac else macs):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            stage(variant, root)
+            built.append(build_macos(variant, root, dist))
+        print(f"  stratamoe-{variant['slug']:<16} {variant['label']:<28}(macos)")
     checksums(built, dist)
     print(f"\n{len(built)} files in {dist}  ·  SHA256SUMS written")
     if not shutil.which("dpkg-deb"):

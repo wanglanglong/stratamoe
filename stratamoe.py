@@ -83,7 +83,7 @@ def engine_root() -> Path:
     # HOME_ENV[1] is `<NAME>_HOME`, and NAME is also the directory an install
     # made before `$STRATA_HOME` existed put itself in
     legacy_dir = HOME_ENV[1].removesuffix("_HOME").lower()
-    for name in ("strata", legacy_dir):
+    for name in ("strata", legacy_dir, "PolyStrata"):
         if (HOME / name).is_dir():
             return HOME / name
     return HOME / "strata"
@@ -93,8 +93,10 @@ ROOT = engine_root()
 TERMINAL = ROOT / "terminal"
 SERVER = TERMINAL / "serve" / "server.py"
 ENV_SH = ROOT / "env-amd.sh"
-VERSION = "0.3.2"
-VENV_PY = TERMINAL / ".venv" / "bin" / "python"
+VERSION = "0.4.0"
+# the engine's own setup makes a private env on every platform: bin/python on a
+# POSIX install, Scripts/python.exe on Windows
+VENV_PY = (TERMINAL / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
 # The folder this copy was installed into. `models/` below it is where a GGUF
 # goes, so setting up is: unpack, drop the file in, run stratamoe.
 INSTALL = Path(__file__).resolve().parent
@@ -121,6 +123,7 @@ BACKENDS = {
             "env": {"STRATA_EXPERIMENTAL_GFX1012": "1"}},
     "cuda": {"label": "NVIDIA CUDA", "env": {}},
     "sycl": {"label": "Intel Arc (Level Zero)", "env": {}},
+    "metal": {"label": "Apple Metal", "env": {}},
 }
 BACKEND_FILE = Path("/usr/share/stratamoe/backend.json")
 _ACTIVE_BACKEND = "auto"
@@ -689,8 +692,12 @@ def server_argv(model: dict, settings: dict) -> list[str]:
 
 def with_card_env(cmd: list[str]) -> list[str]:
     """Run the server with the engine's environment (the gfx1012 opt-in and
-    the ROCm wheels' library path), exactly as start-amd.sh does."""
-    if not ENV_SH.is_file():
+    the ROCm wheels' library path), exactly as start-amd.sh does.
+
+    `env-amd.sh` is a POSIX shell script, so a Windows install runs the server
+    directly; its setup puts the card's libraries on the path already.
+    """
+    if os.name != "posix" or not ENV_SH.is_file():
         return cmd
     return ["bash", "-c", 'source "$1" || exit 1; shift; exec "$@"',
             "stratamoe", str(ENV_SH), *cmd]
@@ -754,13 +761,9 @@ def engine_argv(model: dict, settings: dict) -> list[str]:
 
 
 def start_engine(model: dict, settings: dict) -> subprocess.Popen:
-    if os.name != "posix":
-        # the engine's start is a POSIX install: venv/bin/python, env-amd.sh, the
-        # render group. Nothing else starts in its place.
-        raise SystemExit(me.c("31", "stratamoe: the strata engine starts from a "
-                              "POSIX install.")
-                         + "\n  it needs venv/bin/python, env-amd.sh and the render"
-                           " group, so Windows is not supported")
+    # the engine starts on every platform its setup supports: venv/bin/python on
+    # a POSIX install, venv/Scripts/python.exe on Windows, the Metal build on a
+    # Mac. They are all the same engine and the same server.
     argv = engine_argv(model, settings)
     env = dict(os.environ, **{name: str(ROOT) for name in HOME_ENV},
                **BACKENDS[backend_name()]["env"])
@@ -1804,8 +1807,9 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--dry-run", action="store_true",
                     help="print the config and argv a start would use")
     ap.add_argument("--backend", choices=sorted(BACKENDS),
-                    help="engine build: hip (AMD ROCm), cuda (NVIDIA) or "
-                         "sycl (Intel Arc); the package's own by default")
+                    help="engine build: hip (AMD ROCm), cuda (NVIDIA), "
+                         "sycl (Intel Arc) or metal (Apple); the package's own "
+                         "by default")
     ap.add_argument("--version", action="version", version=f"stratamoe {VERSION}")
     args = ap.parse_args(argv)
     set_backend(args.backend)
