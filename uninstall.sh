@@ -90,9 +90,34 @@ if [ -z "$prefix" ]; then
 		warn "    PREFIX=\$HOME/.local ./uninstall.sh"
 		exit 1
 	else
-		warn "cannot tell where stratamoe is installed."
-		warn "name the prefix: PREFIX=\$HOME/.local ./uninstall.sh"
-		exit 1
+		# run from a checkout: nothing lives here, but the .deb that does may
+		pkg=$(dpkg -l 'stratamoe-*' 2>/dev/null | awk '$1 == "ii" { print $2; exit }') || true
+		if [ -z "$pkg" ]; then
+			warn "cannot tell where stratamoe is installed."
+			warn "name the prefix: PREFIX=\$HOME/.local ./uninstall.sh"
+			exit 1
+		fi
+		say "stratamoe is installed by the $pkg package, so dpkg owns these files."
+		if [ "$(id -u)" -ne 0 ]; then
+			say ""
+			say "    sudo apt remove $pkg"
+			say ""
+			exit 1
+		fi
+		if [ "$yes" != 1 ]; then
+			say "as root this would run: apt-get remove -y $pkg"
+			say "rerun with -y to do it"
+			exit 1
+		fi
+		if [ "$purge" = 1 ]; then
+			purge_state
+			purge=0
+		fi
+		if [ "$dry" = 1 ]; then
+			run apt-get remove -y "$pkg"
+			exit 0
+		fi
+		exec apt-get remove -y "$pkg"
 	fi
 fi
 if ! prefix=$(cd -- "$prefix" && pwd -P); then

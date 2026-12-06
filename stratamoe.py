@@ -93,7 +93,7 @@ ROOT = engine_root()
 TERMINAL = ROOT / "terminal"
 SERVER = TERMINAL / "serve" / "server.py"
 ENV_SH = ROOT / "env-amd.sh"
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 VENV_PY = TERMINAL / ".venv" / "bin" / "python"
 # The folder this copy was installed into. `models/` below it is where a GGUF
 # goes, so setting up is: unpack, drop the file in, run stratamoe.
