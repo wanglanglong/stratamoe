@@ -346,40 +346,10 @@ if (($current -split ";") -notcontains $dest) {{
 Write-Host "installed: $dest\\stratamoe.cmd"
 """
 
-UNINSTALL_PS1 = """# undo install.ps1: take the folder off PATH and remove the tree again
-param(
-    [string]$Prefix = "$env:LOCALAPPDATA\\stratamoe",
-    [switch]$Models,
-    [switch]$Purge
-)
-$ErrorActionPreference = "Stop"
-$dest = Join-Path $Prefix "@PACKAGE@"
-$models = Join-Path $dest "lib\\stratamoe\\models"
-$gguf = @(Get-ChildItem -Path $models -Filter *.gguf -ErrorAction SilentlyContinue)
-if ($gguf.Count -gt 0 -and -not $Models) {
-    Write-Host "these model files are inside the install:"
-    $gguf | ForEach-Object { Write-Host "  $($_.FullName)" }
-    Write-Host "move them somewhere else first, or rerun with -Models to delete them"
-    exit 1
-}
-$current = [Environment]::GetEnvironmentVariable("Path", "User")
-if ($current) {
-    $kept = $current -split ";" | Where-Object { $_ -and $_ -ne $dest }
-    [Environment]::SetEnvironmentVariable("Path", ($kept -join ";"), "User")
-}
-if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
-Write-Host "removed $dest (open a new terminal to see the PATH change)"
-if ($Purge) {
-    $state = @(
-        (Join-Path $HOME ".local\\share\\stratamoe"),
-        (Join-Path $HOME ".local\\share\\easymoe"),
-        (Join-Path $HOME ".config\\easymoe")
-    )
-    foreach ($d in $state) {
-        if (Test-Path $d) { Remove-Item -Recurse -Force $d; Write-Host "removed $d" }
-    }
-}
-"""
+# the Windows uninstaller is a file like uninstall.sh, so PowerShell can be
+# read and checked as what it is; `@PACKAGE@` becomes the zip's package name
+UNINSTALL_PS1 = (REPO / "uninstall.ps1").read_text(encoding="utf-8")
+
 
 WIN_COMMON = (
     "## Windows\n\n"
@@ -390,9 +360,10 @@ WIN_COMMON = (
     "whole tool there: `stratamoe --list`, `--harnesses`, `--dry-run`,\n"
     "`--session serve --model NAME`, `--set KEY=VALUE`.\n\n"
     "To undo `install.ps1`, run `powershell -ExecutionPolicy Bypass -File\n"
-    "uninstall.ps1`: it takes the folder off `PATH` and removes the tree, keeping\n"
-    "your `.gguf` files unless you pass `-Models`, and your settings unless you\n"
-    "pass `-Purge`.\n\n"
+    "uninstall.ps1`: it takes the folder off `PATH` and removes the tree,\n"
+    "moving your `.gguf` files to `~\\models` first unless you pass `-Models`,\n"
+    "and your settings unless you pass `-Purge`. `-DryRun` says what it would\n"
+    "do, and `-Prefix` names the folder `install.ps1` was given.\n\n"
     "### The engine\n\n"
     "This zip pins `{backend}`. The engine is the one PolyStrata's setup installs\n"
     "on Windows: `START-HERE.bat` (or `python setup.py`) puts it in `terminal/`\n"
@@ -547,7 +518,8 @@ def main(argv: list[str]) -> int:
     linux, windows = wanted(linux), wanted(windows)
     macs = wanted([macos]) if macos else []
 
-    for path in [REPO / name for name in SOURCES] + [MODELS_NOTE, UNINSTALL]:
+    for path in [REPO / name for name in SOURCES] + [MODELS_NOTE, UNINSTALL,
+               REPO / "uninstall.ps1"]:
         if not path.is_file():
             raise SystemExit(f"missing source: {path}")
 

@@ -43,7 +43,7 @@ time. A package pins which of those builds the menu drives:
 ```sh
 python3 packaging/build.py                 # dist/: .deb + .tar.gz per Linux variant,
                                            # a -win64.zip per Windows one, one macOS archive
-sudo dpkg -i dist/stratamoe-amd-rocm_0.4.0_all.deb
+sudo dpkg -i dist/stratamoe-amd-rocm_0.5.2_all.deb
 # or, anywhere else:
 ./install.sh                               # PREFIX=~/.local ./install.sh
 ```
@@ -55,7 +55,7 @@ Windows has no `termios`, so there is no raw-mode menu there: the flags are the
 whole tool (`--list`, `--harnesses`, `--dry-run`, `--session serve --model
 NAME`, `--set KEY=VALUE`). `uninstall.ps1` undoes `install.ps1`.
 
-macOS is a single archive, `stratamoe-0.4.0-macos.tar.gz`: unpack it and run
+macOS is a single archive, `stratamoe-0.5.2-macos.tar.gz`: unpack it and run
 `./install.sh`. It is the Metal build of the same engine, on an Apple Silicon Mac
 running macOS 15 or newer; Intel Macs cannot run it. The menu is a raw-mode
 terminal, so it works there exactly as it does on Linux.
@@ -129,7 +129,17 @@ stratamoe-uninstall            # the launcher, the docs and backend.json
 stratamoe-uninstall --purge    # ... and the settings, logs and chat history
 stratamoe-uninstall --models   # ... and the .gguf files
 stratamoe-uninstall -n         # say what it would remove, remove nothing
+stratamoe-uninstall -y         # do not ask
 ```
+
+An install under `/usr/local` is root's, so its last two files cannot be removed
+as yourself. The script removes everything you own first, then asks `sudo` for
+exactly those paths -- and when `sudo` has no terminal to ask its password on,
+it prints the `rm` to run instead of stopping half-way through the install.
+`--purge` also drops the `strata` provider this launcher wrote into
+`~/.pi/agent/models.json`, which after the removal would point at nothing.
+On Windows `uninstall.ps1` is the same script in PowerShell: `-Models`,
+`-Purge`, `-DryRun`, and `-Prefix` for a folder `install.ps1` was given.
 
 Your models are the expensive part, so they are not deleted by default: they
 are moved to `~/models`, which the launcher reads too, so reinstalling finds
